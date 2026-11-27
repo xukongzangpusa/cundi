@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -165,14 +166,91 @@ func DefaultPlayer() PlayerFile {
 }
 
 // DefaultDSN is where the library lives when the configuration names no file:
-// <user config dir>/cundi/player.db. A relative path would put the database in
-// whatever directory a shortcut happened to start from.
+// player.db beside the executable, so a copied or moved install directory
+// carries the library with it. A directory the process cannot write to (a
+// program-files install, a read-only share) falls back to LegacyDSN instead of
+// failing at the first save.
 func DefaultDSN() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return LegacyDSN()
+	}
+	dir := filepath.Dir(exe)
+	if !writableDir(dir) {
+		return LegacyDSN()
+	}
+	return filepath.Join(dir, "player.db"), nil
+}
+
+// LegacyDSN is the location the library used before it moved beside the
+// executable: <user config dir>/cundi/player.db. It is the fallback target and
+// the one-time migration source.
+func LegacyDSN() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("locate user config dir: %w", err)
 	}
 	return filepath.Join(dir, "cundi", "player.db"), nil
+}
+
+// MigrateLegacyDSN copies an existing legacy database to dsn when dsn does not
+// exist yet, so upgrading keeps the operator's library after the default moved
+// beside the executable. A missing legacy file or an existing dsn is a no-op.
+func MigrateLegacyDSN(dsn string) error {
+	legacy, err := LegacyDSN()
+	if err != nil || samePath(legacy, dsn) {
+		return nil
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		return nil
+	}
+	if _, err := os.Stat(dsn); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dsn), 0o755); err != nil {
+		return err
+	}
+	// WAL and SHM carry committed pages of a file closed uncleanly, so they
+	// travel with the database rather than after it.
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		data, err := os.ReadFile(legacy + suffix)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		if err := os.WriteFile(dsn+suffix, data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writableDir reports whether a file can be created in dir. A portable install
+// may sit on a read-only medium, and the fallback must be chosen up front
+// rather than on the first save.
+func writableDir(dir string) bool {
+	f, err := os.CreateTemp(dir, ".cundi-probe-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	f.Close()
+	os.Remove(name)
+	return true
+}
+
+func samePath(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(absA, absB)
+	}
+	return absA == absB
 }
 
 // Normalize fills unset fields with defaults and canonicalizes the string enums.

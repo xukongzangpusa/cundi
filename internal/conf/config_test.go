@@ -8,7 +8,6 @@ package conf
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -136,9 +135,10 @@ func TestPlayerExampleConfigMatchesDefaults(t *testing.T) {
 	}
 }
 
-// TestDefaultDSNIsAbsolute keeps the database out of the working directory: a
-// shortcut or a terminal opened elsewhere must find the same library.
-func TestDefaultDSNIsAbsolute(t *testing.T) {
+// TestDefaultDSNIsBesideExecutable keeps the library portable: the database
+// travels with the executable instead of the working directory or the per-user
+// config tree.
+func TestDefaultDSNIsBesideExecutable(t *testing.T) {
 	dsn, err := DefaultDSN()
 	if err != nil {
 		t.Fatalf("DefaultDSN() = %v", err)
@@ -146,8 +146,51 @@ func TestDefaultDSNIsAbsolute(t *testing.T) {
 	if !filepath.IsAbs(dsn) {
 		t.Errorf("DefaultDSN() = %q, want an absolute path", dsn)
 	}
-	if !strings.HasSuffix(dsn, filepath.Join("cundi", "player.db")) {
-		t.Errorf("DefaultDSN() = %q, want it to end in cundi/player.db", dsn)
+	if filepath.Base(dsn) != "player.db" {
+		t.Errorf("DefaultDSN() = %q, want the file to be player.db", dsn)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable() = %v", err)
+	}
+	if want := filepath.Join(filepath.Dir(exe), "player.db"); dsn != want {
+		t.Errorf("DefaultDSN() = %q, want %q", dsn, want)
+	}
+}
+
+// TestMigrateLegacyDSNCopiesOnce moves a pre-portable library to the new
+// location, and must never overwrite one that already lives there.
+func TestMigrateLegacyDSNCopiesOnce(t *testing.T) {
+	legacyRoot := t.TempDir()
+	t.Setenv("APPDATA", legacyRoot)
+	t.Setenv("XDG_CONFIG_HOME", legacyRoot)
+	legacy, err := LegacyDSN()
+	if err != nil {
+		t.Fatalf("LegacyDSN() = %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dsn := filepath.Join(t.TempDir(), "nested", "player.db")
+	if err := MigrateLegacyDSN(dsn); err != nil {
+		t.Fatalf("MigrateLegacyDSN() = %v", err)
+	}
+	if got, err := os.ReadFile(dsn); err != nil || string(got) != "old" {
+		t.Fatalf("migrated file = %q, %v; want old", got, err)
+	}
+
+	if err := os.WriteFile(dsn, []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateLegacyDSN(dsn); err != nil {
+		t.Fatalf("MigrateLegacyDSN() second run = %v", err)
+	}
+	if got, err := os.ReadFile(dsn); err != nil || string(got) != "new" {
+		t.Fatalf("second run overwrote the target: %q, %v", got, err)
 	}
 }
 

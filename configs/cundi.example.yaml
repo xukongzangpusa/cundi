@@ -39,7 +39,8 @@ ui:
 database:
     # 仅实现 sqlite；桌面播放器不依赖服务器。
     driver: sqlite
-    # 留空表示 <用户配置目录>/cundi/player.db。
+    # 留空表示 <exe 目录>/player.db，库跟着安装目录走；该目录不可写时回退到
+    # <用户配置目录>/cundi/player.db。旧版用户目录下的库会在首次启动时复制过来。
     dsn: ""
     # 连接池：0 表示 sqlite 默认的单连接。
     max_open_conns: 0

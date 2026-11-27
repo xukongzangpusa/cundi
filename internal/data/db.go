@@ -47,7 +47,8 @@ type DB struct {
 // reads the same library.
 func Open(cfg conf.DatabaseConfig, log *slog.Logger) (*DB, error) {
 	dsn := cfg.DSN
-	if dsn == "" {
+	defaulted := dsn == ""
+	if defaulted {
 		var err error
 		if dsn, err = conf.DefaultDSN(); err != nil {
 			return nil, err
@@ -55,6 +56,13 @@ func Open(cfg conf.DatabaseConfig, log *slog.Logger) (*DB, error) {
 	}
 	if err := ensureSQLiteDir(dsn); err != nil {
 		return nil, err
+	}
+	if defaulted {
+		// The default location moved beside the executable; an operator upgrading
+		// from the user-config path must keep the library they already have.
+		if err := conf.MigrateLegacyDSN(dsn); err != nil && log != nil {
+			log.Warn("legacy database not migrated", "err", err)
+		}
 	}
 	harden := sqliteDSN(dsn, cfg.AutoVacuumEnabled())
 	// Convert before gorm opens its pool: connections opened earlier keep the
