@@ -1,0 +1,11 @@
+// 南无飒哆喃 三藐三菩陀 俱胝喃 怛侄他 唵 折隶主隶 准提 娑哈。唵 部林。
+// na mo sa duo na, san miao san pu tuo, ju zhi na, da zha tuo, ong, zhe li zhu li, zhun ti, suo ha. ong, bu len.
+// author: xukongzangpusa
+// email: 459685578@qq.com
+//
+// The exe icon: Explorer and the taskbar read ID 1 from this resource.
+// Regenerate cundi.ico with `node icon-gen.mjs` (needs @resvg/resvg-js), then
+// compile with windres (mingw64):
+//   windres -i icon.rc -O coff -o icon.syso
+
+1 ICON "cundi.ico"

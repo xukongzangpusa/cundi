@@ -1,0 +1,659 @@
+// 南无飒哆喃 三藐三菩陀 俱胝喃 怛侄他 唵 折隶主隶 准提 娑哈。唵 部林。
+// na mo sa duo na, san miao san pu tuo, ju zhi na, da zha tuo, ong, zhe li zhu li, zhun ti, suo ha. ong, bu len.
+// author: xukongzangpusa
+// email: 459685578@qq.com
+package player
+
+import (
+	"errors"
+	"fmt"
+	"image"
+	"io"
+	"time"
+
+	"github.com/asticode/go-astiav"
+	"github.com/egoist/mygo/ui"
+)
+
+// open wires the demuxer and decoder and decodes the first frame into pending.
+// It runs on the opening goroutine, never the main thread, so the network reads
+// here cannot freeze the window.
+func (s *Stream) open() error {
+	if s.input != nil {
+		return s.openSource()
+	}
+	// RTSP over TCP survives NAT and firewalls that drop the UDP media ports;
+	// the option is ignored by the http/flv/hls demuxers, so one dictionary
+	// serves every protocol the node can answer with.
+	dict := astiav.NewDictionary()
+	defer dict.Free()
+	_ = dict.Set("rtsp_transport", "tcp", 0)
+	s.applyLowLatencyDemux(dict)
+
+	s.arm()
+	err := s.fc.OpenInput(s.url, nil, dict)
+	s.deadline.Store(0)
+	if err != nil {
+		return fmt.Errorf("player: 打开 %s 失败: %w", s.url, err)
+	}
+	return s.probe()
+}
+
+// openSource wires the demuxer to a byte stream the desktop pulled itself. The
+// custom AVIO is what keeps FFmpeg off the network: its read callback pulls from
+// the puller's pipe, and the input format is fixed so FFmpeg never probes a URL.
+func (s *Stream) openSource() error {
+	if s.format == "" {
+		return errors.New("player: 自定义源必须指定封装格式")
+	}
+	in := astiav.FindInputFormat(s.format)
+	if in == nil {
+		return fmt.Errorf("player: 不支持的封装格式 %q", s.format)
+	}
+	// No seek callback: avio marks any input with one as seekable, and the FLV
+	// demuxer then jumps to the end to guess a duration. A live pull cannot
+	// rewind, so that probe would leave the demuxer four bytes off and every
+	// tag after it unreadable.
+	pb, err := astiav.AllocIOContext(32*1024, false, s.readSource, nil, nil)
+	if err != nil {
+		return fmt.Errorf("player: 创建自定义 IO 失败: %w", err)
+	}
+	s.pb = pb
+	s.fc.SetPb(pb)
+	// CUSTOM_IO makes avformat_close_input leave the AVIO context to us, so free
+	// order is deterministic: close the input, then free pb. The demuxer itself
+	// cannot buffer: the puller's pipe is unbuffered, so every tag reaches FFmpeg
+	// as it arrives and NOBUFFER would only make find_stream_info discard the
+	// packets it is inspecting.
+	s.fc.SetFlags(astiav.NewFormatContextFlags(astiav.FormatContextFlagCustomIo))
+
+	dict := astiav.NewDictionary()
+	defer dict.Free()
+	s.applyLowLatencyDemux(dict)
+
+	s.arm()
+	err = s.fc.OpenInput("", in, dict)
+	s.deadline.Store(0)
+	if err != nil {
+		return fmt.Errorf("player: 打开 %s 流失败: %w", s.format, err)
+	}
+	return s.probe()
+}
+
+// applyLowLatencyDemux tells the demuxer not to spend frames guessing the
+// picture rate. find_stream_info otherwise reads about forty video frames before
+// it returns, which a live pull shows as a start-up pause of a second or more;
+// fpsprobesize 0 skips that estimate, and the player paces on the timestamps
+// anyway. probesize and analyzeduration keep their defaults on purpose: a camera
+// whose first keyframe is late must still be given time to send it, or the open
+// would succeed with the sound alone.
+func (s *Stream) applyLowLatencyDemux(dict *astiav.Dictionary) {
+	if s.lowLatency.Load() {
+		_ = dict.Set("fpsprobesize", "0", 0)
+	}
+}
+
+// readSource hands the puller's bytes to FFmpeg. A read that ends with data and
+// io.EOF reports the data first; the next call returns the EOF.
+func (s *Stream) readSource(b []byte) (int, error) {
+	n, err := s.input.Read(b)
+	if n > 0 {
+		return n, nil
+	}
+	if err == nil {
+		return 0, io.EOF
+	}
+	return 0, err
+}
+
+// probe reads the stream parameters, finds the video decoder and decodes the
+// first frame, whatever transport opened the input.
+func (s *Stream) probe() error {
+	s.arm()
+	err := s.fc.FindStreamInfo(nil)
+	s.deadline.Store(0)
+	if err != nil {
+		return fmt.Errorf("player: 读取流信息失败: %w", err)
+	}
+
+	stream, codec, err := s.fc.FindBestStream(astiav.MediaTypeVideo, -1, -1)
+	if err != nil {
+		return fmt.Errorf("player: 没有可解码的视频流: %w", err)
+	}
+	s.video, s.codec, s.streamIndex = stream, codec, stream.Index()
+
+	// The audio track is looked up even when output is off, so EnableAudio can
+	// start it later without reopening the stream.
+	if aStream, _, aerr := s.fc.FindBestStream(astiav.MediaTypeAudio, -1, -1); aerr == nil {
+		s.audioStream, s.audioIndex = aStream, aStream.Index()
+	}
+
+	// A requested start moves the demuxer before the decoder is configured, so
+	// the first picture decoded is already at the offset; an input that cannot
+	// seek keeps s.start at zero and plays from its beginning.
+	if s.start > 0 {
+		s.arm()
+		serr := s.fc.SeekFrame(-1, s.start.Microseconds(), astiav.NewSeekFlags(astiav.SeekFlagBackward))
+		s.deadline.Store(0)
+		if serr != nil {
+			s.start = 0
+		} else {
+			s.skipUntil = s.videoPts(s.start)
+			s.skipping = true
+		}
+	}
+
+	s.pkt = astiav.AllocPacket()
+	s.src = astiav.AllocFrame()
+	s.dst = astiav.AllocFrame()
+	s.img = &image.RGBA{}
+	if s.pkt == nil || s.src == nil || s.dst == nil {
+		return errors.New("player: 分配帧缓冲失败")
+	}
+
+	if err := s.openCodec(); err != nil {
+		return err
+	}
+	s.frameDur = frameDuration(stream)
+
+	// Audio is optional: a decoder that refuses to open must not cost the page
+	// its picture, so the failure is dropped along with the sink.
+	if s.audioSink != nil {
+		if err := s.EnableAudio(s.audioSink); err != nil {
+			s.audioSink = nil
+		}
+	}
+
+	// Decode the first frame now so ui.NewVideoPlayer's immediate Next() returns
+	// a picture without touching the network on the creating thread.
+	f, err := s.nextFrame()
+	if err != nil {
+		return fmt.Errorf("player: 首帧解码失败: %w", err)
+	}
+	s.pending = &f
+	return nil
+}
+
+// openCodec allocates and opens a decoder from the stream parameters. Rewind
+// calls it again after freeing the old context, because go-astiav exposes no
+// avcodec_flush_buffers and a fresh decoder is the only way to drop the
+// reference frames a seek leaves behind.
+//
+// A hardware decoder draws the picture on the GPU, which is the cheapest decode
+// a desktop can do; a device that refuses the stream, or a stream whose codec
+// has no config for it, falls back to the CPU for this stream alone.
+func (s *Stream) openCodec() error {
+	cc, err := s.newCodecContext()
+	if err != nil {
+		return err
+	}
+	if dev, hwFormat, ok := s.hardwareConfig(); ok {
+		s.hwPixelFormat = hwFormat
+		cc.SetHardwareDeviceContext(dev)
+		cc.SetPixelFormatCallback(s.pickPixelFormat)
+		// FFmpeg's Windows hwaccel profile list omits plain Baseline and Extended,
+		// so a camera that leaves the constraint flags clear (a very common
+		// encoder habit) is refused the GPU even though the device decodes the
+		// same bitstream. The flag only widens the profile check; a stream the
+		// device really cannot take still fails to initialise and falls back.
+		var dict *astiav.Dictionary
+		if s.codec.ID() == astiav.CodecIDH264 &&
+			(cc.Profile() == astiav.ProfileH264Baseline || cc.Profile() == astiav.ProfileH264Extended) {
+			dict = astiav.NewDictionary()
+			defer dict.Free()
+			_ = dict.Set("hwaccel_flags", "+allow_profile_mismatch", 0)
+		}
+		if err = cc.Open(s.codec, dict); err == nil {
+			s.cc = cc
+			s.hwDevice = true
+			return nil
+		}
+		// The device opened but this decoder would not run on it: free the
+		// half-open context and rebuild the same decoder without hardware.
+		cc.SetPixelFormatCallback(nil)
+		cc.Free()
+		s.hwFailed = true
+		if cc, err = s.newCodecContext(); err != nil {
+			return err
+		}
+	}
+	s.hwPixelFormat = astiav.PixelFormatNone
+	s.hwDevice = false
+	if err := cc.Open(s.codec, nil); err != nil {
+		cc.Free()
+		return fmt.Errorf("player: 打开解码器失败: %w", err)
+	}
+	s.cc = cc
+	return nil
+}
+
+// newCodecContext allocates a decoder carrying the stream's parameters and, for
+// a live pull, the low-delay flag. Hardware settings are the caller's: the
+// software retry needs the same decoder without them.
+func (s *Stream) newCodecContext() (*astiav.CodecContext, error) {
+	cc := astiav.AllocCodecContext(s.codec)
+	if cc == nil {
+		return nil, errors.New("player: 分配解码器失败")
+	}
+	if err := cc.FromCodecParameters(s.video.CodecParameters()); err != nil {
+		cc.Free()
+		return nil, fmt.Errorf("player: 配置解码器失败: %w", err)
+	}
+	// LOW_DELAY has the decoder emit a picture as soon as it can instead of
+	// holding it for reordering; it is what a live low-latency pull wants, and it
+	// costs nothing on a stream without B-frames.
+	if s.lowLatency.Load() {
+		cc.SetFlags(astiav.NewCodecContextFlags(astiav.CodecContextFlagLowDelay))
+	}
+	return cc, nil
+}
+
+// freeCodec releases the decoder context. go-astiav keeps the get_format
+// callback in a package map keyed by the C context, so the callback must be
+// cleared before the context dies or the entry outlives every stream.
+func (s *Stream) freeCodec() {
+	if s.cc != nil {
+		s.cc.SetPixelFormatCallback(nil)
+		s.cc.Free()
+		s.cc = nil
+	}
+}
+
+// fallbackSoftware swaps a failed hardware decoder for a software one on the
+// same stream and reports whether the swap worked. Decoding resumes at the next
+// keyframe, because the packets already handed to the failed decoder are gone.
+func (s *Stream) fallbackSoftware() bool {
+	s.hwFailed = true
+	s.hwPixelFormat = astiav.PixelFormatNone
+	s.freeCodec()
+	return s.openCodec() == nil
+}
+
+// nextFrame pulls one decoded picture, sending queued or freshly read packets
+// until the decoder produces a frame. io.EOF means the stream ended cleanly.
+func (s *Stream) nextFrame() (ui.VideoFrame, error) {
+	for {
+		if s.cc == nil {
+			// A failed Rewind freed the decoder without reopening one.
+			return ui.VideoFrame{}, errors.New("player: 解码器不可用")
+		}
+		err := s.cc.ReceiveFrame(s.src)
+		if err == nil {
+			if s.skipUntil != 0 && s.src.Pts() != astiav.NoPtsValue && s.src.Pts() < s.skipUntil {
+				if !s.skipDeadline.IsZero() && time.Now().After(s.skipDeadline) {
+					// A live catch-up that never reached its target: the source's
+					// timestamps do not follow the wall clock, and dropping pictures
+					// any longer would freeze a cell that must stay live.
+					s.skipUntil, s.skipping, s.skipDeadline = 0, false, time.Time{}
+				} else {
+					// A seek lands on a keyframe before the target: drop the pictures
+					// between so the resumed play starts where the operator asked.
+					s.src.Unref()
+					continue
+				}
+			}
+			s.skipping = false
+			s.skipDeadline = time.Time{}
+			// A hardware decoder hands back a picture the CPU cannot read, so it
+			// is copied into the reusable software frame before scaling. A device
+			// that opens but cannot deliver pictures, here or on the receive
+			// below, is replaced by the CPU decoder once for this stream.
+			src := s.src
+			if s.hwPixelFormat != astiav.PixelFormatNone && s.src.PixelFormat() == s.hwPixelFormat {
+				// A hardware surface is allocated for one size and keeps it: when
+				// the stream switches resolution mid-way (an HLS ad followed by the
+				// channel), the decoder reports the new size while the old surface
+				// keeps delivering pictures at the old one. The CPU decoder rebuilds
+				// its buffer per picture, so it takes over from here.
+				if s.src.Width() != s.cc.Width() || s.src.Height() != s.cc.Height() {
+					s.src.Unref()
+					if !s.fallbackSoftware() {
+						return ui.VideoFrame{}, errors.New("player: 分辨率切换后重建解码器失败")
+					}
+					continue
+				}
+				if derr := s.downloadFrame(s.src); derr != nil {
+					s.src.Unref()
+					if s.fallbackSoftware() {
+						continue
+					}
+					return ui.VideoFrame{}, derr
+				}
+				s.src.Unref()
+				src = s.sw
+			}
+			f, cerr := s.convert(src)
+			if src != s.sw {
+				s.src.Unref()
+			}
+			if cerr != nil {
+				return ui.VideoFrame{}, cerr
+			}
+			return f, nil
+		}
+		if !errors.Is(err, astiav.ErrEagain) && !errors.Is(err, astiav.ErrEof) {
+			// hwDevice covers the decoder that opened on the device but whose
+			// get_format fell back to a software format: hwPixelFormat is None
+			// then, yet a device error still warrants the CPU decoder.
+			if (s.hwPixelFormat != astiav.PixelFormatNone || s.hwDevice) && s.fallbackSoftware() {
+				continue
+			}
+			return ui.VideoFrame{}, fmt.Errorf("player: 解码失败: %w", err)
+		}
+		// The decoder is drained; once the input has ended there is nothing left.
+		if !s.sendQueued() {
+			if s.eof {
+				if !s.flushed {
+					// Flush only now, with the queue empty, so the B-frames the
+					// decoder still holds are emitted after every packet read.
+					s.flushed = true
+					if ferr := s.cc.SendPacket(nil); ferr != nil &&
+						!errors.Is(ferr, astiav.ErrEof) && !errors.Is(ferr, astiav.ErrEagain) {
+						return ui.VideoFrame{}, fmt.Errorf("player: 冲刷解码器失败: %w", ferr)
+					}
+					continue
+				}
+				return ui.VideoFrame{}, io.EOF
+			}
+			if serr := s.readAhead(); serr != nil {
+				return ui.VideoFrame{}, serr
+			}
+		}
+	}
+}
+
+// sendQueued hands the next read-ahead video packet to the decoder, reporting
+// false while the queue is empty. A refusal surfaces on the following receive.
+func (s *Stream) sendQueued() bool {
+	if len(s.vqueue) == 0 {
+		return false
+	}
+	pkt := s.vqueue[0]
+	s.vqueue[0] = nil
+	s.vqueue = s.vqueue[1:]
+	_ = s.cc.SendPacket(pkt)
+	pkt.Free()
+	return true
+}
+
+// readAhead reads packets until the decoder has a video packet to work on and,
+// with prefill on, the audio sink holds enough sound to cover the picture. Only
+// video packets are kept (cloned); audio goes straight to the sink.
+func (s *Stream) readAhead() error {
+	for n := 0; n < maxReadBurst; n++ {
+		if s.eof {
+			return nil
+		}
+		if len(s.vqueue) >= maxQueuedVideo {
+			// A slow decoder fills this queue while the device keeps draining the
+			// sound. Packets must keep coming while the sink is low, or the gap
+			// between two decoded pictures is heard; the ceiling bounds the clone
+			// backlog when the device itself is stalled.
+			if !s.audioLow() || len(s.vqueue) >= 2*maxQueuedVideo {
+				return nil
+			}
+		}
+		if len(s.vqueue) > 0 && !s.audioLow() {
+			return nil
+		}
+		if err := s.readPacket(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readPacket reads one packet and routes it: audio to the sink, video into the
+// read-ahead queue, anything else dropped.
+func (s *Stream) readPacket() error {
+	s.arm()
+	rerr := s.fc.ReadFrame(s.pkt)
+	s.deadline.Store(0)
+	if rerr != nil {
+		if errors.Is(rerr, astiav.ErrEof) {
+			// The end is recorded now; the decoder is flushed by nextFrame once
+			// the packets already read ahead have been sent, so the tail of the
+			// film is never cut off.
+			s.eof = true
+			return nil
+		}
+		return fmt.Errorf("player: 读取流失败: %w", rerr)
+	}
+	if s.pkt.StreamIndex() != s.streamIndex {
+		if s.audioIndex >= 0 && s.pkt.StreamIndex() == s.audioIndex {
+			s.feedAudio(s.pkt)
+		}
+		s.pkt.Unref()
+		return nil
+	}
+	cp := s.pkt.Clone()
+	if cp == nil {
+		s.pkt.Unref()
+		// Losing a video packet silently would corrupt every following picture
+		// until the next keyframe; ending the stream lets the cell reconnect.
+		return errors.New("player: 复制视频包失败")
+	}
+	s.vqueue = append(s.vqueue, cp)
+	s.pkt.Unref()
+	return nil
+}
+
+// audioLow reports whether the sink holds less than the prefill asked for. With
+// prefill off it is always false, which is the live stream's one-packet read.
+// During a seek's skip it is also false: the audio fed there is dropped, so
+// racing the demuxer ahead for it would anchor the audio clock at the read-ahead
+// position while the picture starts at the seek target, and the sync correction
+// would run at its limit forever.
+func (s *Stream) audioLow() bool {
+	if s.prefill <= 0 || s.skipping {
+		return false
+	}
+	s.audioMu.Lock()
+	a := s.audio
+	s.audioMu.Unlock()
+	if a == nil || a.sink == nil {
+		return false
+	}
+	return a.sink.Buffered() < s.prefill
+}
+
+// dropQueued releases the packets read ahead, used by Rewind and by Close.
+func (s *Stream) dropQueued() {
+	for _, pkt := range s.vqueue {
+		if pkt != nil {
+			pkt.Free()
+		}
+	}
+	s.vqueue = nil
+}
+
+// videoPts converts a duration from the start of the input into the video
+// stream's own timestamp, which is what the first picture after a seek must
+// reach. The stream's start time is added because a container may begin at a
+// non-zero timestamp (MPEG-TS starts around 1.4 s).
+func (s *Stream) videoPts(d time.Duration) int64 {
+	if s.video == nil {
+		return 0
+	}
+	tb := s.video.TimeBase()
+	if tb.Num() <= 0 || tb.Den() <= 0 {
+		return 0
+	}
+	pts := int64(float64(d) / float64(time.Second) * float64(tb.Den()) / float64(tb.Num()))
+	if start := s.video.StartTime(); start != astiav.NoPtsValue && start > 0 {
+		pts += start
+	}
+	return pts
+}
+
+// convert scales src to RGBA, capping the height when asked, and aliases the
+// reusable picture buffer onto the scaled frame. MyGo copies the picture before
+// the next Next(), so reusing one buffer is safe.
+func (s *Stream) convert(src *astiav.Frame) (ui.VideoFrame, error) {
+	s.frameMu.Lock()
+	defer s.frameMu.Unlock()
+	srcW, srcH, srcFmt := src.Width(), src.Height(), src.PixelFormat()
+	dstW, dstH := srcW, srcH
+	if mh := int(s.maxHeight.Load()); mh > 0 && srcH > mh {
+		dstH = mh
+		dstW = srcW * dstH / srcH
+		if dstW < 1 {
+			dstW = 1
+		}
+	}
+	// The destination size is a pure function of the source size and maxHeight,
+	// so both pairs belong to the key: tracking only the source would let a grid
+	// resize keep scaling into the size chosen for the previous split.
+	if s.sws == nil || s.swsW != srcW || s.swsH != srcH || s.swsFormat != srcFmt ||
+		s.swsDstW != dstW || s.swsDstH != dstH {
+		if s.sws != nil {
+			s.sws.Free()
+		}
+		// The destination frame is reused, so it still carries the buffer the
+		// previous size needed. sws_scale_frame allocates lazily and would keep
+		// that buffer, then reject a taller source with "Slice parameters ...
+		// invalid" — which is exactly what an HLS ad (3600x1496) followed by the
+		// channel (1280x720) triggers. Dropping the buffer lets sws allocate one
+		// that matches the new context.
+		s.dst.Unref()
+		ctx, err := astiav.CreateSoftwareScaleContext(
+			srcW, srcH, srcFmt, dstW, dstH, astiav.PixelFormatRgba,
+			astiav.NewSoftwareScaleContextFlags(astiav.SoftwareScaleContextFlagBilinear),
+		)
+		if err != nil {
+			return ui.VideoFrame{}, fmt.Errorf("player: 创建缩放上下文失败: %w", err)
+		}
+		s.sws, s.swsW, s.swsH, s.swsFormat = ctx, srcW, srcH, srcFmt
+		s.swsDstW, s.swsDstH = dstW, dstH
+	}
+	if err := s.sws.ScaleFrame(src, s.dst); err != nil {
+		return ui.VideoFrame{}, fmt.Errorf("player: 缩放失败: %w", err)
+	}
+	// av_image_copy_to_buffer with align=1 packs the picture tightly, so the
+	// stride is exactly four bytes per pixel. Copying into the reused buffer
+	// keeps the per-frame allocation at zero; ToImage would allocate one whole
+	// picture per frame and copy twice (once into it, once into mygo's canvas).
+	// The size comes from the frame, not from dstW/dstH: the C copy trusts the
+	// length it is handed and would write past a shorter buffer.
+	w, h := s.dst.Width(), s.dst.Height()
+	need := w * h * 4
+	if cap(s.pix) < need {
+		s.pix = make([]byte, need)
+	}
+	pix := s.pix[:need]
+	if _, err := s.dst.ImageCopyToBuffer(pix, 1); err != nil {
+		return ui.VideoFrame{}, fmt.Errorf("player: 转换图像失败: %w", err)
+	}
+	s.img = &image.RGBA{Pix: pix, Stride: 4 * w, Rect: image.Rect(0, 0, w, h)}
+	s.decoded.Add(1)
+	return ui.VideoFrame{Image: s.img, Duration: s.duration(src)}, nil
+}
+
+// duration is how long the frame shows: the gap to the previous presentation
+// timestamp when it is sane, otherwise the stream's average frame period. With
+// audio playing, the gap is nudged so the picture tracks the audio clock instead
+// of drifting away from it, which pure frame-rate pacing cannot prevent. A
+// low-latency live stream skips the nudge: its picture must never wait for the
+// sound device, even when the two end up a little apart.
+func (s *Stream) duration(src *astiav.Frame) time.Duration {
+	dur := s.frameDur
+	pts := src.Pts()
+	tb := s.video.TimeBase()
+	valid := pts != astiav.NoPtsValue && tb.Num() > 0 && tb.Den() > 0
+	if valid {
+		if s.havePts {
+			if delta := pts - s.lastPts; delta > 0 {
+				d := time.Duration(float64(time.Second) * float64(delta) * float64(tb.Num()) / float64(tb.Den()))
+				if d > 0 && d <= time.Second {
+					dur = d
+				}
+			}
+		}
+		s.lastPts, s.havePts = pts, true
+		if !s.videoBaseSet {
+			s.videoBasePts, s.videoBaseSet = pts, true
+		}
+	}
+	if valid && !s.lowLatency.Load() {
+		if clock, ok := s.audioClock(); ok {
+			pos := time.Duration(float64(time.Second) * float64(pts-s.videoBasePts) * float64(tb.Num()) / float64(tb.Den()))
+			if pos >= 0 && pos < 24*time.Hour {
+				// A positive drift means the picture is ahead of the sound, so it
+				// must be held longer. The correction is a fraction of a frame and
+				// never more than a fifth, so it stays invisible.
+				adj := (pos - clock) / 5
+				limit := dur / 5
+				if adj > limit {
+					adj = limit
+				} else if adj < -limit {
+					adj = -limit
+				}
+				dur += adj
+			}
+		}
+	}
+	return dur
+}
+
+// frameDuration is the fallback frame period from the stream's reported rate,
+// defaulting to 25 fps when the node reports none.
+func frameDuration(stream *astiav.Stream) time.Duration {
+	rate := stream.AvgFrameRate()
+	if rate.Num() <= 0 || rate.Den() <= 0 {
+		rate = stream.RFrameRate()
+	}
+	if rate.Num() > 0 && rate.Den() > 0 {
+		fps := float64(rate.Num()) / float64(rate.Den())
+		if fps > 0 && fps <= 240 {
+			return time.Duration(float64(time.Second) / fps)
+		}
+	}
+	return time.Second / 25
+}
+
+// free releases every FFmpeg object. It runs once, after the watchdog has
+// stopped and any in-flight read has been interrupted. Closing the audio sink
+// first also unblocks a Next parked in WritePCM. frameMu keeps a concurrent
+// Info/Duration/Size/Snapshot on the main thread from reading a freed context.
+func (s *Stream) free() {
+	s.frameMu.Lock()
+	defer s.frameMu.Unlock()
+	s.DisableAudio()
+	s.dropQueued()
+	if s.sws != nil {
+		s.sws.Free()
+		s.sws = nil
+	}
+	if s.dst != nil {
+		s.dst.Free()
+		s.dst = nil
+	}
+	if s.src != nil {
+		s.src.Free()
+		s.src = nil
+	}
+	if s.sw != nil {
+		s.sw.Free()
+		s.sw = nil
+	}
+	if s.pkt != nil {
+		s.pkt.Free()
+		s.pkt = nil
+	}
+	s.freeCodec()
+	if s.fc != nil {
+		s.fc.CloseInput()
+		s.fc.Free()
+		s.fc = nil
+	}
+	// A custom AVIO is ours to free, and only after the input stopped using it.
+	if s.pb != nil {
+		s.pb.Free()
+		s.pb = nil
+	}
+	// Detach first so the watchdog and any late caller stop reaching the C
+	// object before it is released.
+	s.releaseInterrupter()
+	s.img, s.pending = nil, nil
+	s.video, s.audioStream, s.codec = nil, nil, nil
+}

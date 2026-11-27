@@ -1,0 +1,48 @@
+# 南无飒哆喃 三藐三菩陀 俱胝喃 怛侄他 唵 折隶主隶 准提 娑哈。唵 部林。
+# na mo sa duo na, san miao san pu tuo, ju zhi na, da zha tuo, ong, zhe li zhu li, zhun ti, suo ha. ong, bu len.
+# author: xukongzangpusa
+# email: 459685578@qq.com
+
+# Default configuration for the Cundi player. build.ps1 / build.sh lay this down
+# as <exe dir>/configs/cundi.yaml on a fresh output directory; the app loads that
+# file unless -conf names another one, and generates this same document on a first
+# run when no file exists.
+#
+# 播放器按地址自动识别协议：http(s)-FLV、ws(s)-FLV、HLS(m3u8)、RTMP(S)、
+# RTSP(S) 与本地视频文件。WebRTC(WHEP) 会在界面上标注暂不支持，不发起请求。
+player:
+    # 同时解码的路数上限，0 表示不限制；达到上限时界面会给出可见提示。
+    max_streams: 0
+    # 打开一路流以及单次读取的超时。地址无响应时结束该格，不长期占用窗口。
+    # H.265 摄像头接在 GOP 中间时要等到下一个关键帧才出首帧，长 GOP 可能超过
+    # 十秒，默认留出余量；现场可再调大。
+    timeout: 20s
+    # 视频硬件解码：Windows 优先 D3D11VA、其次 DXVA2；Linux 使用 VAAPI、
+    # VDPAU。默认开启，设备解不了的流会自动回退软解。
+    hardware_decode: true
+    # 断流后的自动重连：首次等待 reconnect_min，之后按次数翻倍，最长不超过
+    # reconnect_max。4xx、暂不支持协议这类明确拒绝不会重连。
+    reconnect: true
+    reconnect_min: 1s
+    reconnect_max: 30s
+ui:
+    # 外观：cinema 深色（默认），cinema-light 浅色，system 跟随系统。
+    theme: cinema
+    # 播放列表固定在窗口右侧；此值仅为兼容旧配置保留。
+    tree_right: true
+    # 播放列表形态：panes 分组面板 / tree 资源树。
+    list_mode: panes
+    # 管理窗口每页条数，5 到 100。
+    page_size: 15
+    # 轮播切组间隔，5s 到 600s。
+    patrol_interval: 30s
+database:
+    # 仅实现 sqlite；桌面播放器不依赖服务器。
+    driver: sqlite
+    # 留空表示 <用户配置目录>/cundi/player.db。
+    dsn: ""
+    # 连接池：0 表示 sqlite 默认的单连接。
+    max_open_conns: 0
+    max_idle_conns: 0
+    # 增量 auto_vacuum：留空为开启，false 表示不改动已有文件。
+    auto_vacuum: null

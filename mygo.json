@@ -1,0 +1,7 @@
+{
+  "name": "Cundi 播放器",
+  "identifier": "com.xukongzangpusa.cundi",
+  "version": "0.3.0",
+  "main": "./cmd/cundi",
+  "out": "build"
+}

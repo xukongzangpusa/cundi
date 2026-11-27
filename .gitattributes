@@ -1,0 +1,5 @@
+# Source stays LF in the working tree too, so gofmt and diff agree with what is
+# committed. Windows scripts keep CRLF because PowerShell 5.1 expects it.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf

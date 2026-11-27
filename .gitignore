@@ -1,0 +1,20 @@
+/build/
+/.mygo/
+mygo_windows_*.syso
+*.exe
+# Runtime configuration is machine-specific (preferences, library); only the
+# template the build scripts copy is tracked.
+/configs/*
+!/configs/cundi.example.yaml
+/data/
+# Runtime logs from pull/player sessions land in the working directory.
+logs/
+# A player.db opened from the repository root (and its WAL companions) is a
+# runtime artifact, not source.
+*.db
+*.db-wal
+*.db-shm
+# Editor and tooling state.
+.idea/
+.trae-html-share-packages/
+.screenshots/
