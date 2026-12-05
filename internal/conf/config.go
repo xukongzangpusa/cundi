@@ -30,8 +30,8 @@ type PlayerFile struct {
 
 // PlayerConfig governs native playback. Protocols are not configurable: the
 // player detects the transport from the address the operator types, and the
-// playable ones are HTTP(S)-FLV, WS(S)-FLV, HLS, RTMP(S), RTSP(S) and local
-// files.
+// playable ones are HTTP(S)-FLV, WS(S)-FLV, HLS, RTMP(S), RTSP(S), WebRTC(WHEP)
+// and local files.
 type PlayerConfig struct {
 	MaxStreams int `yaml:"max_streams"`
 	// Timeout bounds opening one stream and every single read on it. A live URL

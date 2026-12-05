@@ -9,7 +9,7 @@
 # run when no file exists.
 #
 # 播放器按地址自动识别协议：http(s)-FLV、ws(s)-FLV、HLS(m3u8)、RTMP(S)、
-# RTSP(S) 与本地视频文件。WebRTC(WHEP) 会在界面上标注暂不支持，不发起请求。
+# RTSP(S)、WebRTC(WHEP) 与本地视频文件。
 player:
     # 同时解码的路数上限，0 表示不限制；达到上限时界面会给出可见提示。
     max_streams: 0

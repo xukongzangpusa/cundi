@@ -58,7 +58,7 @@ RTSP) or passed through as **MPEG-TS** (HLS) before the decoder sees a byte.
 | HLS | `http(s)://host/index.m3u8` | H.264/H.265 + AAC/MP3, in MPEG-TS segments |
 | RTMP(S) | `rtmp(s)://host/app/stream` | H.264/H.265 + AAC/MP3/G.711, repackaged as FLV |
 | RTSP(S) | `rtsp(s)://host/stream` | H.264 preferred, then H.265; AAC → MP3 → G.711 (A-law/μ-law) |
-| WebRTC/WHEP | — | Recognised but **not supported yet** (see Roadmap) |
+| WebRTC/WHEP | `webrtc(s)://host/…/stream.whep`, `http(s)://host/…/stream.whep` | H.264/H.265 + G.711 (A-law/μ-law), repackaged as FLV; Opus is received but silent |
 
 - **HLS is TS-only.** A playlist with `#EXT-X-MAP` (fMP4) is refused instead of
   played silently. Live playlists join at the last segment; a failed segment is
@@ -82,22 +82,23 @@ The file picker and drag-and-drop accept these 25 container extensions:
 
 | | Local files | Live pulls |
 | --- | --- | --- |
-| Video | Whatever the linked FFmpeg build decodes — H.264, H.265/HEVC, MPEG-2, MPEG-4 Part 2, VP8/VP9, ProRes, DNxHD and most other FFmpeg codecs | H.264/H.265 (RTSP, RTMP, HTTP-FLV, WS-FLV); H.264/H.265 inside HLS TS |
-| Audio | Whatever FFmpeg decodes — AAC, MP3, AC-3, FLAC, Opus, Vorbis, PCM and more | AAC, MP3, G.711 A-law/μ-law (RTSP/RTMP/FLV); AAC/MP3 in HLS TS |
+| Video | Whatever the linked FFmpeg build decodes — H.264, H.265/HEVC, MPEG-2, MPEG-4 Part 2, VP8/VP9, ProRes, DNxHD and most other FFmpeg codecs | H.264/H.265 (RTSP, RTMP, HTTP-FLV, WS-FLV, WHEP); H.264/H.265 inside HLS TS |
+| Audio | Whatever FFmpeg decodes — AAC, MP3, AC-3, FLAC, Opus, Vorbis, PCM and more | AAC, MP3, G.711 A-law/μ-law (RTSP/RTMP/FLV/WHEP); AAC/MP3 in HLS TS |
 | Delivered to the screen | RGBA frames, 16-bit stereo PCM | The same |
 
 Hardware decoding is tried first and falls back to software automatically:
 D3D11VA → DXVA2 on Windows, VAAPI → VDPAU on Linux.
 
-**Not supported yet:** WebRTC/WHEP, SRT and HLS with fMP4 (all on the Roadmap),
-plus DRM/encrypted streams.
+**Not supported yet:** SRT and HLS with fMP4 (both on the Roadmap), plus
+DRM/encrypted streams.
 
 ## Features
 
 - **Video wall, 1–64 splits.** Every window owns its address, decoder, picture
   and reconnect loop; stopping one never touches a neighbour.
-- **Live and local sources.** HTTP(S)-FLV, WS(S)-FLV, HLS, RTMP(S), RTSP and
-  local video files, all decoded locally with FFmpeg (hardware decoding
+- **Live and local sources.** HTTP(S)-FLV, WS(S)-FLV, HLS, RTMP(S), RTSP,
+  WebRTC (WHEP) and local video files, all decoded locally with FFmpeg
+  (hardware decoding
   optional).
 - **Reconnect that never gives up.** A live window retries with a doubling
   backoff (1 s by default) up to a cap (30 s by default), then keeps retrying
@@ -130,8 +131,6 @@ plus DRM/encrypted streams.
 
 ## Roadmap
 
-- **WebRTC (WHEP) pull** — play WHEP endpoints alongside the FLV/HLS/RTSP
-  sources.
 - **SRT pull** — play SRT caller/listener feeds with the same reconnect and
   per-window audio behaviour as the current transports.
 - **fMP4 HLS** — accept `#EXT-X-MAP` playlists in addition to the current
@@ -150,6 +149,8 @@ plus DRM/encrypted streams.
 - **[gortsplib](https://github.com/bluenviron/gortsplib) and
   [gortmplib](https://github.com/bluenviron/gortmplib)** — the RTSP and RTMP
   stacks mediamtx uses, depacketized and repackaged as FLV for FFmpeg.
+- **[pion/webrtc](https://github.com/pion/webrtc)** — WebRTC/WHEP signalling
+  and ICE/DTLS/SRTP receive; the RTP is depacketized and repackaged as FLV too.
 - **[glebarez/sqlite](https://github.com/glebarez/sqlite) + GORM** — a pure-Go
   SQLite driver for the media library and preferences, so the database needs
   no C toolchain of its own.

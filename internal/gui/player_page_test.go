@@ -328,7 +328,7 @@ func TestPlayerPlayRejects(t *testing.T) {
 		want string
 	}{
 		{"", "请先输入流地址"},
-		{"webrtc://node/live", "暂不支持"},
+		{"rtp://node/live", "无法识别协议"},
 		{"not-an-address", "无法识别协议"},
 	}
 	for _, tc := range cases {
@@ -371,12 +371,13 @@ func TestPlayerProtocolsAndCols(t *testing.T) {
 		t.Errorf("cols(64) = %d, want 8", got)
 	}
 	cases := map[string]pull.Protocol{
-		"http://node/live.flv":   pull.ProtoFLV,
-		"wss://node/live.flv":    pull.ProtoWSFLV,
-		"http://node/index.m3u8": pull.ProtoHLS,
-		"rtmp://node/live":       pull.ProtoRTMP,
-		"rtsp://node/live":       pull.ProtoRTSP,
-		"webrtc://node/live":     pull.ProtoWebRTC,
+		"http://node/live.flv":     pull.ProtoFLV,
+		"wss://node/live.flv":      pull.ProtoWSFLV,
+		"http://node/index.m3u8":   pull.ProtoHLS,
+		"rtmp://node/live":         pull.ProtoRTMP,
+		"rtsp://node/live":         pull.ProtoRTSP,
+		"webrtc://node/live":       pull.ProtoWebRTC,
+		"https://node/live/x.whep": pull.ProtoWebRTC,
 	}
 	for addr, want := range cases {
 		if got := pull.Detect(addr); got != want {

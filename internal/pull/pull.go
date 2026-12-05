@@ -8,9 +8,10 @@
 //
 // http-flv reads the HTTP body directly, ws-flv needs a small WebSocket client
 // because only the server side is commonly available, hls follows the media
-// playlist and feeds the TS segments straight through, and rtmp/rtsp reuse the Go
-// stacks mediamtx is built on, repackaging their compressed frames into MPEG-TS.
-// Each Stream closes its connection and every goroutine it started, which the
+// playlist and feeds the TS segments straight through, rtmp/rtsp reuse the Go
+// stacks mediamtx is built on, and whep negotiates a WebRTC receive session with
+// pion. The compressed frames of rtmp/rtsp/whep are repackaged into FLV. Each
+// Stream closes its connection and every goroutine it started, which the
 // 64-cell page depends on.
 package pull
 
@@ -38,8 +39,8 @@ const (
 )
 
 var (
-	// ErrUnsupported marks the protocol the page shows but this release does
-	// not pull: webrtc.
+	// ErrUnsupported marks a stream this release recognizes but cannot pull,
+	// such as HLS packaged as fMP4.
 	ErrUnsupported = errors.New("pull: 暂不支持这个协议")
 	// ErrClosed is what reads answer once Close ran.
 	ErrClosed = errors.New("pull: 拉流已关闭")
@@ -110,7 +111,7 @@ func Detect(rawURL string) Protocol {
 		return ProtoRTMP
 	case "rtsp", "rtsps":
 		return ProtoRTSP
-	case "webrtc":
+	case "webrtc", "webrtcs":
 		return ProtoWebRTC
 	case "ws", "wss":
 		return ProtoWSFLV
@@ -118,6 +119,10 @@ func Detect(rawURL string) Protocol {
 		path := strings.ToLower(u.Path)
 		query := strings.ToLower(u.RawQuery)
 		switch {
+		case strings.HasSuffix(path, ".whep"):
+			// EasyGBS also publishes its play endpoint as a plain HTTP address
+			// whose path ends in .whep; the scheme only carries the signaling.
+			return ProtoWebRTC
 		case strings.HasSuffix(path, ".m3u8") || strings.Contains(query, ".m3u8"):
 			return ProtoHLS
 		case strings.HasSuffix(path, ".flv") || strings.Contains(query, ".flv"):
@@ -130,7 +135,7 @@ func Detect(rawURL string) Protocol {
 // Supported reports whether this release can play the protocol.
 func Supported(p Protocol) bool {
 	return p == ProtoFLV || p == ProtoWSFLV || p == ProtoHLS ||
-		p == ProtoRTMP || p == ProtoRTSP
+		p == ProtoRTMP || p == ProtoRTSP || p == ProtoWebRTC
 }
 
 // Options tune a pull.
@@ -223,7 +228,7 @@ func Open(ctx context.Context, rawURL string, opts ...Option) (*Stream, error) {
 	case ProtoRTSP:
 		return openRTSP(ctx, rawURL, o)
 	case ProtoWebRTC:
-		return nil, fmt.Errorf("%w（%s）", ErrUnsupported, p)
+		return openWHEP(ctx, rawURL, o)
 	default:
 		return nil, fmt.Errorf("pull: 无法从地址识别协议: %s", rawURL)
 	}

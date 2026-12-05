@@ -24,18 +24,21 @@ import (
 
 func TestDetect(t *testing.T) {
 	cases := map[string]Protocol{
-		"http://1.2.3.4:8080/live/channel.flv":    ProtoFLV,
-		"https://node/live/channel.flv?token=1":   ProtoFLV,
-		"http://node/live/channel.m3u8":           ProtoHLS,
-		"https://node/live/channel.m3u8?sign=abc": ProtoHLS,
-		"ws://node:8080/live/channel.flv":         ProtoWSFLV,
-		"wss://node/live/channel.flv":             ProtoWSFLV,
-		"rtmp://node/live/channel":                ProtoRTMP,
-		"rtsp://node/live/channel":                ProtoRTSP,
-		"webrtc://node/live/channel":              ProtoWebRTC,
-		"http://node/live/channel":                "",
-		"not a url":                               "",
-		"":                                        "",
+		"http://1.2.3.4:8080/live/channel.flv":     ProtoFLV,
+		"https://node/live/channel.flv?token=1":    ProtoFLV,
+		"http://node/live/channel.m3u8":            ProtoHLS,
+		"https://node/live/channel.m3u8?sign=abc":  ProtoHLS,
+		"ws://node:8080/live/channel.flv":          ProtoWSFLV,
+		"wss://node/live/channel.flv":              ProtoWSFLV,
+		"rtmp://node/live/channel":                 ProtoRTMP,
+		"rtsp://node/live/channel":                 ProtoRTSP,
+		"webrtc://node/live/channel":               ProtoWebRTC,
+		"webrtcs://node/live/channel.whep":         ProtoWebRTC,
+		"https://node/live/channel.whep?expired=1": ProtoWebRTC,
+		"http://node/live/channel.whep":            ProtoWebRTC,
+		"http://node/live/channel":                 "",
+		"not a url":                                "",
+		"":                                         "",
 	}
 	for raw, want := range cases {
 		if got := Detect(raw); got != want {
@@ -45,19 +48,16 @@ func TestDetect(t *testing.T) {
 }
 
 func TestSupportedProtocols(t *testing.T) {
-	for _, p := range []Protocol{ProtoFLV, ProtoWSFLV, ProtoHLS, ProtoRTMP, ProtoRTSP} {
+	for _, p := range []Protocol{ProtoFLV, ProtoWSFLV, ProtoHLS, ProtoRTMP, ProtoRTSP, ProtoWebRTC} {
 		if !Supported(p) {
 			t.Errorf("Supported(%q) = false", p)
 		}
 	}
-	if Supported(ProtoWebRTC) {
-		t.Error(`Supported("webrtc") = true, want false`)
-	}
 }
 
-func TestOpenRejectsUnsupportedProtocols(t *testing.T) {
-	if _, err := Open(context.Background(), "webrtc://node/live/x"); !errors.Is(err, ErrUnsupported) {
-		t.Errorf("Open(webrtc) error = %v, want ErrUnsupported", err)
+func TestOpenRejectsUnknownProtocols(t *testing.T) {
+	if _, err := Open(context.Background(), "ftp://node/live/x"); err == nil {
+		t.Error("Open(ftp) error = nil, want an unrecognized-protocol error")
 	}
 }
 

@@ -101,18 +101,19 @@ func TestGoldenPath(t *testing.T) {
 }
 
 // TestGoldenPathStillRejectsBadInputs keeps the failure side honest while the
-// happy path above runs: unsupported transports never start.
+// happy path above runs: an address whose protocol cannot be recognized never
+// starts.
 func TestGoldenPathStillRejectsBadInputs(t *testing.T) {
 	l := newLibraryApp(t)
-	l.playerPage.cells[0].addr = "webrtc://127.0.0.1/live"
+	l.playerPage.cells[0].addr = "rtp://127.0.0.1/live"
 	l.playPlayerCell(0)
 	if l.playerPage.cells[0].state != cellEmpty {
-		t.Fatalf("state = %v, want empty after refusing WebRTC", l.playerPage.cells[0].state)
+		t.Fatalf("state = %v, want empty after refusing an unknown protocol", l.playerPage.cells[0].state)
 	}
 	if len(l.events) == 0 {
 		t.Fatal("the refusal was not recorded as an event")
 	}
-	if !strings.Contains(l.events[0].Text, "WebRTC") {
-		t.Errorf("event = %q, want it to name the protocol", l.events[0].Text)
+	if !strings.Contains(l.events[0].Text, "无法识别") {
+		t.Errorf("event = %q, want it to name the unrecognized protocol", l.events[0].Text)
 	}
 }

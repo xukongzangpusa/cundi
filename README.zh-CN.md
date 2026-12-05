@@ -59,7 +59,7 @@ Windows 与 Linux 的安装包、绿色压缩包也可从百度网盘获取：
 | HLS | `http(s)://host/index.m3u8` | MPEG-TS 分片内的 H.264/H.265 + AAC/MP3 |
 | RTMP(S) | `rtmp(s)://host/app/stream` | H.264/H.265 + AAC/MP3/G.711，重封装为 FLV |
 | RTSP(S) | `rtsp(s)://host/stream` | 优先 H.264，其次 H.265；音频 AAC → MP3 → G.711（A-law/μ-law） |
-| WebRTC/WHEP | — | 仅识别，**当前不支持**（见未来计划） |
+| WebRTC/WHEP | `webrtc(s)://host/…/stream.whep`、`http(s)://host/…/stream.whep` | H.264/H.265 + G.711（A-law/μ-law），重封装为 FLV；Opus 只接收不出声 |
 
 - **HLS 只支持 TS 分片。** 出现 `#EXT-X-MAP`（fMP4）直接拒绝，不会静默当作
   可播；直播从最后一个分片接入，单个分片失败跳过而不终止整路。
@@ -88,15 +88,14 @@ Windows 与 Linux 的安装包、绿色压缩包也可从百度网盘获取：
 优先尝试硬件解码，失败自动回退软解：Windows 为 D3D11VA → DXVA2，Linux 为
 VAAPI → VDPAU。
 
-**暂不支持：** WebRTC/WHEP、SRT、fMP4 封装的 HLS（均在未来计划中），以及
-DRM/加密流。
+**暂不支持：** SRT、fMP4 封装的 HLS（均在未来计划中），以及 DRM/加密流。
 
 ## 功能
 
 - **1–64 分屏画面墙。** 每窗独立持有地址、解码器、画面与重连循环，停一路
   不影响邻窗。
-- **直播与本地源。** HTTP(S)-FLV、WS(S)-FLV、HLS、RTMP(S)、RTSP 与本地
-  视频文件，全部由 FFmpeg 本地解码（可选硬件解码）。
+- **直播与本地源。** HTTP(S)-FLV、WS(S)-FLV、HLS、RTMP(S)、RTSP、
+  WebRTC(WHEP) 与本地视频文件，全部由 FFmpeg 本地解码（可选硬件解码）。
 - **永不放弃的重连。** 直播窗以倍增退避重试（默认 1 s 起），封顶默认 30 s，
   之后永远按封顶间隔重试——无论服务端返回什么。只有稳定播放过一段才会
   重置退避，连上就断的源不会把墙钉在最小间隔上。
@@ -120,7 +119,6 @@ DRM/加密流。
 
 ## 未来计划
 
-- **WebRTC（WHEP）拉流** —— 与 FLV/HLS/RTSP 源并列播放 WHEP 端点。
 - **SRT 拉流** —— 支持 SRT caller/listener 源，重连与单窗音频行为与现有
   传输一致。
 - **fMP4 封装的 HLS** —— 在现有仅 TS 分片的基础上支持 `#EXT-X-MAP`
@@ -137,6 +135,8 @@ DRM/加密流。
 - **[gortsplib](https://github.com/bluenviron/gortsplib) 与
   [gortmplib](https://github.com/bluenviron/gortmplib)** —— mediamtx 所用的
   RTSP / RTMP 协议栈，解包后重封装为 FLV 交给 FFmpeg。
+- **[pion/webrtc](https://github.com/pion/webrtc)** —— WebRTC/WHEP 信令与
+  ICE/DTLS/SRTP 接收，RTP 解包后同样重封装为 FLV。
 - **[glebarez/sqlite](https://github.com/glebarez/sqlite) + GORM** —— 纯 Go
   的 SQLite 驱动，媒体库与偏好设置落库，不需要额外的 C 工具链。
 
