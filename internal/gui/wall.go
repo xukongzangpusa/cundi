@@ -306,6 +306,20 @@ func (a *App) playerCellView(c *ui.Context, i int) {
 		// level ride in the picture's top-left corner, and the picture itself is
 		// the label, so no window number travels with them.
 		showedLevel := a.volumePill(c, i)
+		// A recording is announced in the window's top-right corner, always on:
+		// the operator wants to see it without hunting for a button, and the
+		// hover actions sit a row below so the two never fight over the corner.
+		// 播放模式 keeps it too — the recording is happening whatever the chrome says.
+		//
+		// 录像在窗口右上角常显：操作员不用找按钮就能看到，hover 操作退到下一行，
+		// 两者不抢角落。播放模式同样显示——录像正在发生，与界面chrome无关。
+		if cell.recording {
+			ui.Row(c).Absolute().Right(6).Top(6).Gap(5).AlignItems(ui.Center).IgnoreInput(true).Children(func() {
+				dot(c, ui.Hex("#ff453a"), 7)
+				ui.Text(c, T("wall.recording")).FontSize(11).Bold().
+					TextColor(ui.RGBA(255, 255, 255, 0.95)).TextShadow(0, 1, 3, ui.RGBA(0, 0, 0, 0.7)).SingleLine()
+			})
+		}
 		// 播放模式 shows the picture alone: no source name and no per-cell
 		// buttons over the image.
 		if a.bareMode {
@@ -360,7 +374,14 @@ func (a *App) playerCellView(c *ui.Context, i int) {
 			want = 1
 		}
 		if strings.TrimSpace(cell.addr) != "" || cell.sourceID != "" {
-			top := ui.Box(c).Absolute().Right(6).Top(6)
+			// A recording occupies the corner's first row, so the hover actions
+			// drop down a row rather than paint under the always-on badge.
+			// 录像占着角落第一行，hover 操作下移一行，而不是画在常显标记下面。
+			topY := float32(6)
+			if cell.recording {
+				topY = 32
+			}
+			top := ui.Box(c).Absolute().Right(6).Top(topY)
 			op := top.AnimateTo("acts", want, ui.Animation{Duration: 150 * time.Millisecond})
 			top.Opacity(op).IgnoreInput(op < 0.05)
 			if op > 0.01 {
@@ -389,7 +410,18 @@ func (a *App) playerCellView(c *ui.Context, i int) {
 				})
 			}
 		}
-		bot := ui.Box(c).Absolute().Right(6).Bottom(6)
+		// The bottom-right hover actions move up while 多画面全屏 owns the corner:
+		// the exit disc there never fades out, so the two would sit on top of
+		// each other and the disc would swallow the clicks. A lifted row keeps
+		// 快照/录像 one button-height above it.
+		//
+		// 多画面全屏占着右下角时，hover 操作上移：那里的退出圆盘常显不淡出，
+		// 两者叠在一起时圆盘会吞掉点击。抬高一排，快照/录像就在圆盘上方。
+		botY := float32(6)
+		if a.gridFullScreen {
+			botY = 38
+		}
+		bot := ui.Box(c).Absolute().Right(6).Bottom(botY)
 		bop := bot.AnimateTo("acts", want, ui.Animation{Duration: 150 * time.Millisecond})
 		bot.Opacity(bop).IgnoreInput(bop < 0.05)
 		if bop > 0.01 {
@@ -402,7 +434,18 @@ func (a *App) playerCellView(c *ui.Context, i int) {
 					}
 					a.playerCellButton(c, "camera", fmt.Sprintf(T("msg.windowSnapshot"), i+1), shotTip, false, shotOff,
 						func() { a.captureCell(i) })
-					a.playerCellButton(c, "disk", fmt.Sprintf(T("msg.windowRecord"), i+1), T("msg.recordLater"), false, true, nil)
+					// A recording is stopped with the same button that started it,
+					// so the button stays clickable while one runs — even on a
+					// window whose stream is dark, where the start would refuse.
+					// 录像用开启它的同一按钮停止：录像中按钮保持可点——哪怕窗口
+					// 的流正断着（那时开启会被拒绝）。
+					recTip := T("wall.startRecord")
+					recOff := cell.state != cellPlaying || cell.stream == nil
+					if cell.recording {
+						recTip, recOff = T("wall.stopRecord"), false
+					}
+					a.playerCellButton(c, "disk", fmt.Sprintf(T("msg.windowRecord"), i+1), recTip,
+						cell.recording, recOff, func() { a.toggleCellRecording(i) })
 				})
 			})
 		}

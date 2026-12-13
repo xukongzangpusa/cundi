@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/xukongzangpusa/cundi/internal/crash"
 )
 
 // Protocol is the transport a stream address speaks.
@@ -80,6 +82,7 @@ func watchOpen(ctx context.Context, cancel context.CancelFunc) (done func()) {
 	finished := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {
+		defer crash.Recover("pull.watchOpen")
 		defer close(stopped)
 		select {
 		case <-ctx.Done():

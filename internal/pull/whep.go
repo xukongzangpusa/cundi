@@ -22,6 +22,8 @@ import (
 	"github.com/pion/rtp/codecs"
 	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
+
+	"github.com/xukongzangpusa/cundi/internal/crash"
 )
 
 // whepMaxAnswer bounds the SDP answer an endpoint may send. A WHEP answer is a
@@ -288,6 +290,7 @@ waitMedia:
 	// The audio track can appear after the picture (it is the second media
 	// section and may start silently); keep watching for it until Close.
 	go func() {
+		defer crash.Recover("pull.whep.tracks")
 		audioStarted := audioTrack != nil
 		for {
 			select {
@@ -568,6 +571,7 @@ func whepWaitConnected(ctx context.Context, pc *webrtc.PeerConnection, states <-
 // SCTP caps a message at 64 KiB. A silent channel means the picture is gone, so
 // the reader fails like the RTP deadline does and lets the cell reconnect.
 func writeWHEPFLV(pw *io.PipeWriter, first []byte, parts <-chan []byte, states <-chan webrtc.PeerConnectionState, stop <-chan struct{}, timeout time.Duration) {
+	defer crash.Recover("pull.whep.flv")
 	if _, err := pw.Write(first); err != nil {
 		return
 	}
@@ -612,6 +616,7 @@ func writeWHEPFLV(pw *io.PipeWriter, first []byte, parts <-chan []byte, states <
 // unit in flight is dropped whole and a keyframe is requested, because writing a
 // half frame would only fail in the decoder and leave a long visible artifact.
 func readWHEPVideo(track *webrtc.TrackRemote, mux *flvMuxer, codec flvVideoCodec, timeout time.Duration, fail func(error), requestKeyframe func()) {
+	defer crash.Recover("pull.whep.video")
 	newDepacketizer := func() (func([]byte) ([]byte, error), func([]byte) [][]byte) {
 		if codec == flvVideoH265 {
 			packet := &codecs.H265Depacketizer{}
@@ -785,6 +790,7 @@ func (r *whepReorder) push(pkt whepPacket) (ready []whepPacket, gap bool) {
 // drained and dropped: not reading would stall the receiver's buffer, but FLV
 // has no place to put them.
 func readWHEPAudio(track *webrtc.TrackRemote, mux *flvMuxer, codec flvAudioCodec, carry bool, timeout time.Duration) {
+	defer crash.Recover("pull.whep.audio")
 	var (
 		base     uint32
 		haveBase bool

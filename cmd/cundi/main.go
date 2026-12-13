@@ -15,15 +15,21 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/asticode/go-astiav"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/xukongzangpusa/cundi/internal/buildinfo"
 	"github.com/xukongzangpusa/cundi/internal/conf"
+	"github.com/xukongzangpusa/cundi/internal/crash"
 	"github.com/xukongzangpusa/cundi/internal/data"
 	"github.com/xukongzangpusa/cundi/internal/gui"
 )
@@ -70,14 +76,149 @@ func resolveConfigPath(value string, explicit bool) (string, error) {
 }
 
 func main() {
-	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	// Answer -version before anything else: it prints the identity the build
+	// script injected from the git tag, and the relaunch below would hand
+	// stdout to the log file where the answer would be lost.
+	if versionRequested(os.Args[1:]) {
+		fmt.Println("Cundi 播放器 " + buildinfo.String())
+		return
+	}
+	// The evidence comes first. A GUI process has no console: without the
+	// log file every slog line, every panic and every native crash would
+	// vanish with the process, and "it just closed" is all that is left.
+	defer crash.RecoverExit("main")
+	// Only the explicit "1" marks the relaunched child. Testing two different
+	// ways ("nonempty" here, "equals 1" below) would send an inherited value
+	// like "0" down a path that neither relaunches nor suppresses duplicate logs.
+	child := os.Getenv("CUNDI_CHILD") == "1"
+	f := openCrashLog()
+	if !child && !crash.StderrLive() && f != nil {
+		// Started from Explorer there is no console at all: fd 2 goes nowhere,
+		// so the runtime's dying words — the fault report with every
+		// goroutine's stack — would be lost. Relaunching with the log file as
+		// the child's stderr is the one way to catch them; the child sees a
+		// live fd 2 and runs on without relaunching again.
+		relaunchWithStderr(f)
+	}
+	var out io.Writer = os.Stdout
+	// The child already has fd 1 and fd 2 at the daily log; a MultiWriter
+	// here would write every line twice.
+	if !child && f != nil {
+		out = io.MultiWriter(os.Stdout, f)
+	}
+	log := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(log)
+	crash.SetLogger(log)
+	hookFFmpegLog(log)
 	// run returns instead of exiting so the deferred database close and
 	// maintenance stop still execute on a failure path.
 	if err := run(log); err != nil {
 		log.Error("player exited", "err", err)
 		os.Exit(1)
 	}
+}
+
+// versionRequested reports a version query among the arguments. It is answered
+// before flag.Parse so the query needs neither a config file nor a window, and
+// it accepts every spelling flag would: -version, --version, -version=true.
+// A -conf value is skipped: a path that happens to read "-version" is a path.
+func versionRequested(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "-conf", "--conf":
+			i++ // the next argument is its value, not a flag
+			continue
+		case "--":
+			return false // everything after is positional
+		}
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		name, value, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if name != "version" {
+			continue
+		}
+		// -version=false is a deliberate no: let the normal path run.
+		if !hasValue || (value != "false" && value != "0") {
+			return true
+		}
+	}
+	return false
+}
+
+// openCrashLog starts the daily log beside the executable. A failure to make
+// the directory is no reason not to run: nil here means console output only.
+func openCrashLog() *os.File {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	f, err := crash.Setup(filepath.Dir(exe))
+	if err != nil {
+		return nil
+	}
+	return f
+}
+
+// relaunchWithStderr starts this very executable again with the log file as
+// its stdout and stderr, and leaves this process to exit quietly. The window
+// has not been created yet, so nothing shows for the switch.
+func relaunchWithStderr(f *os.File) {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	cmd := exec.Command(exe, os.Args[1:]...)
+	cmd.Stdout = f
+	cmd.Stderr = f
+	cmd.Env = append(os.Environ(),
+		"CUNDI_CHILD=1",
+		// Crash tracebacks: the runtime ends a fatal fault in a real crash
+		// signal, the exit code says which fault it was, and the report on
+		// stderr — now the log file — carries the whole stack.
+		"GOTRACEBACK=crash")
+	if err := cmd.Start(); err != nil {
+		return // relaunching is best effort; run this copy instead
+	}
+	os.Exit(0)
+}
+
+// hookFFmpegLog routes av_log into the daily log. The decoder's own error
+// text is often the last line before a native crash, and without a hook it
+// goes to stderr, which a GUI process drops. ERROR is the floor: below it
+// the traffic drowns the signal.
+func hookFFmpegLog(log *slog.Logger) {
+	astiav.SetLogLevel(astiav.LogLevelError)
+	astiav.SetLogCallback(func(_ astiav.Classer, _ astiav.LogLevel, _, msg string) {
+		if msg = strings.TrimSpace(msg); msg == "" {
+			return
+		}
+		// Some nodes (EasyGBS) send a standalone SEI once per GOP. The H.264
+		// parser logs these two lines while demuxing — before the player can
+		// drop the pictureless packet — and repeats them for every GOP even
+		// though no picture is lost. The player drops such packets, so the
+		// lines carry no actionable information; every other FFmpeg message
+		// still reaches the log.
+		// 某些节点（如 EasyGBS）每个 GOP 单独发一个 SEI。H.264 parser 在解复用
+		// 阶段（播放器还没来得及丢包）就打印这两行，每个 GOP 重复一次，而画面
+		// 并未丢失。播放器已经丢弃这类包，这两行无 actionable 信息；其余 FFmpeg
+		// 消息照常入日志。
+		if ignorableFFmpegLog(msg) {
+			return
+		}
+		log.Warn("ffmpeg", "msg", msg)
+	})
+}
+
+// ignorableFFmpegLog reports the demuxer messages that describe a standalone
+// SEI/AUD the player already drops. Kept separate from the callback so the
+// rule can be tested without installing a process-wide av_log hook.
+func ignorableFFmpegLog(msg string) bool {
+	return strings.HasPrefix(msg, "missing picture in access unit with size ") || msg == "no frame!"
 }
 
 func run(log *slog.Logger) error {
@@ -91,6 +232,10 @@ func run(log *slog.Logger) error {
 	}
 
 	confFlag := flag.String("conf", "", "yaml configuration file (default: <exe dir>/configs/cundi.yaml)")
+	// main answers -version before the window exists; registering it here lets
+	// flag.Parse accept the spellings that fall through (-version=false) and
+	// lets -h list the option.
+	_ = flag.Bool("version", false, "print the build version and exit")
 	flag.Parse()
 
 	// A missing default config is a first run, so create one. An explicit -conf

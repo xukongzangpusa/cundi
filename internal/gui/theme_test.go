@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/xukongzangpusa/cundi/internal/buildinfo"
 	"github.com/xukongzangpusa/cundi/internal/conf"
 	"github.com/xukongzangpusa/cundi/internal/data"
 )
@@ -526,7 +527,7 @@ func TestHelpContactAboutDialogs(t *testing.T) {
 
 	l.aboutOpen = true
 	tt.Frame()
-	for _, want := range []string{"关于 Cundi 播放器", "多画面播放 " + appVersion, "xukongzangpusa", "459685578@qq.com"} {
+	for _, want := range []string{"关于 Cundi 播放器", "多画面播放 " + buildinfo.String(), "xukongzangpusa", "459685578@qq.com"} {
 		if !tt.HasText(want) {
 			t.Errorf("about missing %q", want)
 		}

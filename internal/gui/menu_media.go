@@ -43,6 +43,7 @@ func (a *App) mediaEntries() []menuEntry {
 	items = append(items,
 		entryIcon("list", T("menu.manageLayouts"), "", a.openLayoutManage),
 		entryIcon("download", T("menu.saveLayout"), "", a.openLayoutSave),
+		entryIcon("folder", T("menu.recordDir"), "", a.openRecordDirDialog),
 		menuSep(),
 		entryIcon("power", T("menu.quit"), "Alt+F4", func() {
 			if a.win != nil {

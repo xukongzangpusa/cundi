@@ -22,6 +22,8 @@ import (
 	"github.com/bluenviron/gortsplib/v5/pkg/format/rtpmpeg1audio"
 	"github.com/bluenviron/gortsplib/v5/pkg/format/rtpmpeg4audio"
 	"github.com/pion/rtp"
+
+	"github.com/xukongzangpusa/cundi/internal/crash"
 )
 
 // watchClose runs closeFn when ctx ends, until done is called. The player bounds
@@ -33,6 +35,7 @@ func watchClose(ctx context.Context, closeFn func()) (done func()) {
 	finished := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {
+		defer crash.Recover("pull.watchClose")
 		defer close(stopped)
 		select {
 		case <-ctx.Done():
@@ -316,6 +319,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 	st := newStream(ProtoRTSP, "flv", pr)
 	st.addCloser(c.Close)
 	go func() {
+		defer crash.Recover("pull.rtsp.wait")
 		// Wait returns when the session ends, either because Close ran or the
 		// camera dropped; closing the writer is what wakes FFmpeg's read.
 		_ = c.Wait()

@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/audio"
+	"github.com/xukongzangpusa/cundi/internal/crash"
 	"github.com/xukongzangpusa/cundi/internal/player"
 	"github.com/xukongzangpusa/cundi/internal/pull"
 )
@@ -180,6 +181,7 @@ func (a *App) openPlayerCell(i int) {
 	cell.cancel = cancel
 	a.invalidate()
 	go func() {
+		defer crash.Recover("gui.openStream")
 		defer cancel()
 		opts := []player.Option{
 			player.WithTimeout(timeout),
@@ -273,6 +275,8 @@ func (a *App) openPlayerCell(i int) {
 			cell.stream, cell.video, cell.sink = s, vp, sink
 			cell.state, cell.err = cellPlaying, nil
 			cell.paused = false
+			// A recording that outlived the last stream picks this one up.
+			a.attachCellRecorder(cell)
 			if img := s.Snapshot(); img != nil {
 				cell.snap = ui.NewBitmap(img)
 				// The first frame of a pull joins the stills on disk too, so the
@@ -350,6 +354,9 @@ func (a *App) playerCellFailed(i int, err error) {
 		cell.state, cell.err = cellEmpty, nil
 		cell.audio = false
 		cell.startAt = 0
+		// The film is over and the slot reads empty: the recording is saved here
+		// rather than left writing into a cell nothing plays.
+		a.stopCellRecordingQuiet(i)
 		a.cellLog(i, eventInfo, T("msg.localEnded"))
 		a.toast(a.cellName(i) + T("frag.localEndedSuffix"))
 		a.invalidate()
@@ -360,6 +367,9 @@ func (a *App) playerCellFailed(i int, err error) {
 	// counting reconnects for a file that will never open.
 	if !a.retryable(err) || cell.local {
 		cell.state, cell.err = cellError, err
+		// The cell is dead, not reconnecting: the recording is saved instead of
+		// writing into a window that will not play again.
+		a.stopCellRecordingQuiet(i)
 		if cell.local {
 			a.cellLog(i, eventError, T("err.localPlayFailed")+message(err))
 			a.addEvent(eventError, i, a.eventText(i, S("err.localPlayFailedArg", message(err))))
@@ -414,6 +424,7 @@ func (a *App) releasePlayerCell(cell *playerCell) {
 		return
 	}
 	go func() {
+		defer crash.Recover("gui.stopCell")
 		// The video player owns closing the stream: it waits for the frame being
 		// decoded, then closes it. Interrupting the read first ends that frame, so
 		// stopping a cell does not wait out the read timeout, and Close never frees
@@ -442,6 +453,10 @@ func (a *App) stopPlayerCell(i int) {
 	}
 	// A local file keeps its place, so 播放 picks the film up where it was.
 	a.storeLocalPosition(cell)
+	// The recording ends with the cell: the writer flushes what it holds before
+	// the cell's address is let go, so the file is on disk by the time the slot
+	// reads empty.
+	a.stopCellRecordingQuiet(i)
 	a.releasePlayerCell(cell)
 	cell.state, cell.err = cellEmpty, nil
 	cell.attempt = 0
@@ -726,6 +741,7 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 	cell.cancel = cancel
 	a.invalidate()
 	go func() {
+		defer crash.Recover("gui.openLocalSeek")
 		defer cancel()
 		s, err := player.Open(ctx, localFilePath(raw),
 			player.WithTimeout(timeout),

@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/xukongzangpusa/cundi/internal/crash"
 )
 
 const (
@@ -64,6 +66,7 @@ func openWSFLV(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 	st.addCloser(func() { _ = conn.Close() })
 
 	go func() {
+		defer crash.Recover("pull.wsflv.read")
 		defer pw.Close()
 		// The WS-FLV server sends the 13-byte FLV header as its own first
 		// frame. A peer that starts straight with tags gets one written here, so

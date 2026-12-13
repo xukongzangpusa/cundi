@@ -7,6 +7,8 @@ package gui
 
 import (
 	"github.com/egoist/mygo/ui"
+
+	"github.com/xukongzangpusa/cundi/internal/buildinfo"
 )
 
 // The three static dialogs under 帮助. They describe what this build really
@@ -33,6 +35,9 @@ func (a *App) renderStaticDialogs(c *ui.Context) {
 	}
 	if a.scaleOpen {
 		a.scaleView(c)
+	}
+	if a.recordDirOpen {
+		a.recordDirView(c)
 	}
 	if a.seekStepOpen {
 		a.seekStepView(c)
@@ -132,7 +137,7 @@ func (a *App) aboutView(c *ui.Context) {
 	t := c.Theme()
 	rows := [][2]string{
 		{T("about.product"), T("about.productName")},
-		{T("about.version"), T("about.taglinePrefix") + appVersion},
+		{T("about.version"), T("about.taglinePrefix") + buildinfo.String()},
 		{T("about.author"), "xukongzangpusa"},
 		{T("about.email"), "459685578@qq.com"},
 	}

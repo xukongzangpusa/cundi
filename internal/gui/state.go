@@ -23,6 +23,7 @@ import (
 	"github.com/xukongzangpusa/cundi/internal/data"
 	"github.com/xukongzangpusa/cundi/internal/player"
 	"github.com/xukongzangpusa/cundi/internal/pull"
+	"github.com/xukongzangpusa/cundi/internal/record"
 )
 
 // chromeFadeFor is the reference player's fade: the control bar and the picked
@@ -98,6 +99,13 @@ type App struct {
 	// langPref is the stored language choice ("", "zh" or "en"). Empty follows
 	// the OS, which is also what a first run does before anything is stored.
 	langPref string
+	// recordDir is the stored recording folder; empty uses the default beside
+	// the executable. Like the language it is kept while 记住布局与外观 is off.
+	recordDir string
+	// recordDirOpen/recordDirText/recordDirErr drive the 录像目录 dialog.
+	recordDirOpen bool
+	recordDirText string
+	recordDirErr  string
 	// scale is the interface size from scaleModes; View hands its factor to
 	// Context.SetZoom, so the whole native view scales without relayout work.
 	// scaleCustom is the percentage the custom level uses (80..200).
@@ -323,6 +331,10 @@ type playerCell struct {
 	// local is a file on this machine; it plays through player.Open and ends
 	// instead of reconnecting.
 	local bool
+	// recorder is the cell's recording writer, held across reconnects so a
+	// recording survives the stream dying; recording says it is running.
+	recorder  *record.Recorder
+	recording bool
 	// startAt is where the file this cell plays began, so the transport shows
 	// startAt plus the player's own position; resume is where the next open is
 	// asked to begin (a resume point, a seek target, or zero). playAddr is the

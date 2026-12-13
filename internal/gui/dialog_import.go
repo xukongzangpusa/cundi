@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/xukongzangpusa/cundi/internal/crash"
 	"github.com/xukongzangpusa/cundi/internal/data"
 	"github.com/xukongzangpusa/cundi/internal/pull"
 )
@@ -83,6 +84,7 @@ func (a *App) closeImport() {
 // dialog blocks until the operator answers.
 func (a *App) pickImportFiles(folder bool) {
 	go func() {
+		defer crash.Recover("gui.pickImportFiles")
 		opts := mygo.OpenDialogOptions{
 			Parent: a.win,
 			Title:  T("dlg.chooseVideoFiles"),
@@ -142,6 +144,7 @@ func collectVideoFiles(dir string) []string {
 // choice joins the library, exactly like dropping them there.
 func (a *App) openLocalFiles() {
 	go func() {
+		defer crash.Recover("gui.openLocalFiles")
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent: a.win,
 			Title:  T("import.openLocal"),

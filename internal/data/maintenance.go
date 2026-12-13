@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+
+	"github.com/xukongzangpusa/cundi/internal/crash"
 )
 
 const (
@@ -31,6 +33,7 @@ func (d *DB) StartMaintenance(ctx context.Context, interval time.Duration, log *
 		return
 	}
 	go func() {
+		defer crash.Recover("data.maintenance")
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {

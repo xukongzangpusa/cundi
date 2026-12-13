@@ -5,15 +5,110 @@
 package player
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"io"
 	"time"
 
 	"github.com/asticode/go-astiav"
 	"github.com/egoist/mygo/ui"
 )
+
+// picturelessPacket reports whether a demuxed video packet carries no picture
+// slice at all — only SEI, AUD or filler NALUs. Some nodes (EasyGBS among them)
+// send a standalone SEI once per GOP; FFmpeg hands it to the decoder, which
+// then logs "missing picture in access unit with size N" and "no frame!" on
+// every one. Such a packet holds nothing decodable: a real frame's SEI always
+// travels together with its slices in the same packet. Dropping the standalone
+// ones quiets the decoder and keeps them out of recordings without losing a
+// picture.
+//
+// The test is deliberately conservative: an unparseable packet, or one holding
+// any slice, parameter set or unknown NALU, is kept. Only a packet whose every
+// NALU is a known non-picture type is dropped.
+//
+// picturelessPacket 判断一个解复用后的视频包是否完全不含图像切片——只有 SEI、
+// AUD 或填充 NALU。有些节点（如 EasyGBS）每个 GOP 单独发一个 SEI；FFmpeg 把它
+// 交给解码器，解码器于是不停报 "missing picture in access unit with size N" 与
+// "no frame!"。这种包没有任何可解码内容：真实帧的 SEI 总与切片同包。丢掉单独
+// 的 SEI 既能让解码器安静，也不会让录像带上无用包，且不损失画面。
+//
+// 判断刻意保守：无法解析的包、或含有任意切片、参数集、未知 NALU 的包一律保留。
+// 只有每个 NALU 都是已知非图像类型时才丢弃。
+func picturelessPacket(data []byte, codec astiav.CodecID) bool {
+	nalus := packetNALUs(data)
+	if len(nalus) == 0 {
+		return false
+	}
+	for _, nalu := range nalus {
+		if len(nalu) == 0 {
+			continue
+		}
+		var typ byte
+		switch codec {
+		case astiav.CodecIDH265:
+			typ = (nalu[0] >> 1) & 0x3F
+			// SEI prefix/suffix 39/40, AUD 35, filler 38.
+			if typ != 35 && typ != 38 && typ != 39 && typ != 40 {
+				return false
+			}
+		default: // H.264
+			typ = nalu[0] & 0x1F
+			// SEI 6, AUD 9, filler 12.
+			if typ != 6 && typ != 9 && typ != 12 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// packetNALUs splits one demuxed packet into NALUs in whichever form the
+// demuxer delivered it: FLV/MP4 use 4-byte length prefixes, TS uses Annex B
+// start codes. A buffer that matches neither yields no NALUs, so callers keep
+// the packet rather than guessing.
+func packetNALUs(data []byte) [][]byte {
+	annexB := len(data) >= 3 && data[0] == 0 && data[1] == 0 && data[2] == 1
+	if !annexB {
+		var out [][]byte
+		for len(data) >= 4 {
+			n := int(binary.BigEndian.Uint32(data[:4]))
+			if n <= 0 || n > len(data)-4 {
+				return nil
+			}
+			out = append(out, data[4:4+n])
+			data = data[4+n:]
+		}
+		return out
+	}
+	var out [][]byte
+	for len(data) >= 3 {
+		start, size := -1, 0
+		for i := 0; i+2 < len(data); i++ {
+			if data[i] == 0 && data[i+1] == 0 && data[i+2] == 1 {
+				start, size = i, 3
+				break
+			}
+		}
+		if start < 0 {
+			break
+		}
+		data = data[start+size:]
+		end := len(data)
+		for i := 0; i+2 < len(data); i++ {
+			if data[i] == 0 && data[i+1] == 0 && data[i+2] == 1 {
+				end = i
+				break
+			}
+		}
+		out = append(out, data[:end])
+		data = data[end:]
+	}
+	return out
+}
 
 // open wires the demuxer and decoder and decodes the first frame into pending.
 // It runs on the opening goroutine, never the main thread, so the network reads
@@ -106,8 +201,12 @@ func (s *Stream) readSource(b []byte) (int, error) {
 	return 0, err
 }
 
-// probe reads the stream parameters, finds the video decoder and decodes the
-// first frame, whatever transport opened the input.
+// probe reads the stream parameters, sets up the video decoder and decodes the
+// first frame, whatever transport opened the input. A stream with no video
+// track at all is still opened: it runs in audio-only mode, feeding the audio
+// sink and any recorder while showing a static placeholder picture. The wall
+// is built around a picture, so a silent placeholder is what lets an audio
+// source occupy a cell without inventing frames that are not in the stream.
 func (s *Stream) probe() error {
 	s.arm()
 	err := s.fc.FindStreamInfo(nil)
@@ -116,52 +215,84 @@ func (s *Stream) probe() error {
 		return fmt.Errorf("player: 读取流信息失败: %w", err)
 	}
 
-	stream, codec, err := s.fc.FindBestStream(astiav.MediaTypeVideo, -1, -1)
-	if err != nil {
-		return fmt.Errorf("player: 没有可解码的视频流: %w", err)
+	stream, codec, verr := s.fc.FindBestStream(astiav.MediaTypeVideo, -1, -1)
+	if verr == nil {
+		s.video, s.codec, s.streamIndex = stream, codec, stream.Index()
+	} else {
+		// No video decoder can be built. Keep the stream alive for its audio
+		// track; if there is none either, the error below reports the stream
+		// as unusable rather than opening a cell that can never show anything.
+		s.streamIndex = -1
 	}
-	s.video, s.codec, s.streamIndex = stream, codec, stream.Index()
 
 	// The audio track is looked up even when output is off, so EnableAudio can
 	// start it later without reopening the stream.
 	if aStream, _, aerr := s.fc.FindBestStream(astiav.MediaTypeAudio, -1, -1); aerr == nil {
 		s.audioStream, s.audioIndex = aStream, aStream.Index()
 	}
+	if s.video == nil {
+		if s.audioStream == nil {
+			return fmt.Errorf("player: 没有可解码的视频或音频流: %w", verr)
+		}
+		s.audioOnly = true
+	}
+
+	// A recorder attached before the open (the cell was already recording when
+	// the stream opened) learns the codec parameters now, so it can build its
+	// tracks without waiting for the first packet.
+	s.notifyParams()
 
 	// A requested start moves the demuxer before the decoder is configured, so
 	// the first picture decoded is already at the offset; an input that cannot
-	// seek keeps s.start at zero and plays from its beginning.
+	// seek keeps s.start at zero and plays from its beginning. An audio-only
+	// stream has no picture to skip, so there is no video offset to wait for.
 	if s.start > 0 {
 		s.arm()
 		serr := s.fc.SeekFrame(-1, s.start.Microseconds(), astiav.NewSeekFlags(astiav.SeekFlagBackward))
 		s.deadline.Store(0)
 		if serr != nil {
 			s.start = 0
-		} else {
+		} else if !s.audioOnly {
 			s.skipUntil = s.videoPts(s.start)
 			s.skipping = true
 		}
 	}
 
 	s.pkt = astiav.AllocPacket()
-	s.src = astiav.AllocFrame()
-	s.dst = astiav.AllocFrame()
-	s.img = &image.RGBA{}
-	if s.pkt == nil || s.src == nil || s.dst == nil {
-		return errors.New("player: 分配帧缓冲失败")
+	if s.pkt == nil {
+		return errors.New("player: 分配包缓冲失败")
 	}
-
-	if err := s.openCodec(); err != nil {
-		return err
+	if s.audioOnly {
+		// No decoder is opened, so the picture and scaler buffers are never
+		// used. A small static frame is enough for the view to draw a cell.
+		s.img = audioOnlyPlaceholder()
+		s.frameDur = audioOnlyFrameDur
+		s.pending = &ui.VideoFrame{Image: s.img, Duration: s.frameDur}
+	} else {
+		s.src = astiav.AllocFrame()
+		s.dst = astiav.AllocFrame()
+		s.img = &image.RGBA{}
+		if s.src == nil || s.dst == nil {
+			return errors.New("player: 分配帧缓冲失败")
+		}
+		if err := s.openCodec(); err != nil {
+			return err
+		}
+		s.frameDur = frameDuration(stream)
 	}
-	s.frameDur = frameDuration(stream)
 
 	// Audio is optional: a decoder that refuses to open must not cost the page
-	// its picture, so the failure is dropped along with the sink.
+	// its picture, so the failure is dropped along with the sink. On an
+	// audio-only stream it leaves the placeholder and the recorder running.
 	if s.audioSink != nil {
 		if err := s.EnableAudio(s.audioSink); err != nil {
 			s.audioSink = nil
 		}
+	}
+
+	if s.audioOnly {
+		// The placeholder is already pending; no frame needs decoding.
+		return nil
 	}
 
 	// Decode the first frame now so ui.NewVideoPlayer's immediate Next() returns
@@ -172,6 +303,36 @@ func (s *Stream) probe() error {
 	}
 	s.pending = &f
 	return nil
+}
+
+// audioOnlyPlaceholder is the picture an audio-only stream shows in its cell.
+// The wall is a grid of pictures, so even a stream with no video track needs
+// something to draw: a small, dark frame with a centred three-bar glyph reads
+// as "audio only" instead of a black hole that looks like a broken camera.
+// No font is used, so the picture is identical on Windows and Linux. Every
+// frame aliases this one image; MyGo's Bitmap and Snapshot copy it before the
+// next frame, the same contract a decoded frame has.
+func audioOnlyPlaceholder() *image.RGBA {
+	const w, h = 320, 180
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 30, G: 36, B: 48, A: 255})
+		}
+	}
+	bars := []struct{ x, top int }{
+		{w/2 - 28, h/2 + 6}, {w / 2, h/2 - 16}, {w/2 + 28, h/2 - 2},
+	}
+	for _, b := range bars {
+		for y := b.top; y < b.top+30; y++ {
+			for x := b.x - 4; x <= b.x+4; x++ {
+				if x >= 0 && x < w && y >= 0 && y < h {
+					img.SetRGBA(x, y, color.RGBA{R: 110, G: 200, B: 160, A: 255})
+				}
+			}
+		}
+	}
+	return img
 }
 
 // openCodec allocates and opens a decoder from the stream parameters. Rewind
@@ -362,6 +523,34 @@ func (s *Stream) nextFrame() (ui.VideoFrame, error) {
 	}
 }
 
+// nextAudioFrame drives an audio-only stream: it reads a bounded burst of
+// packets so the audio sink and any recorder stay fed, then hands back the
+// static placeholder picture. There is no video decoder to pace the read, so
+// this is the only place the demuxer advances. The burst is bounded like
+// readAhead's, and stops early once the sink holds enough sound, so a live
+// source is not drained faster than it can be played.
+//
+// nextAudioFrame 驱动纯音频流：读一批有界的包，让音频输出与录像器保持有料，然后
+// 交回静态占位图。这里没有视频解码器来带动读包，所以这是解复用器唯一前进的地方。
+// 批量像 readAhead 一样有界，音频缓冲够了就提前停，因此直播源不会被抽得比播放快。
+func (s *Stream) nextAudioFrame() (ui.VideoFrame, error) {
+	for n := 0; n < maxReadBurst; n++ {
+		if s.eof {
+			return ui.VideoFrame{}, io.EOF
+		}
+		if err := s.readPacket(); err != nil {
+			return ui.VideoFrame{}, err
+		}
+		if n > 0 && !s.audioLow() {
+			// The sink is supplied; stop reading until the next placeholder
+			// frame is due. With no sink audioLow is false, which drains a
+			// bounded burst per frame and keeps a recorder moving.
+			break
+		}
+	}
+	return ui.VideoFrame{Image: s.img, Duration: s.frameDur}, nil
+}
+
 // sendQueued hands the next read-ahead video packet to the decoder, reporting
 // false while the queue is empty. A refusal surfaces on the following receive.
 func (s *Stream) sendQueued() bool {
@@ -419,12 +608,47 @@ func (s *Stream) readPacket() error {
 		}
 		return fmt.Errorf("player: 读取流失败: %w", rerr)
 	}
+	// A recorder attached from the main thread flagged a parameter re-report.
+	// Reading the codec parameters here, on the decode loop, is the only safe
+	// place: FFmpeg rewrites them in place during ReadFrame. Do it before the
+	// packet is fed to the sink so the recorder declares matching tracks.
+	// 主线程挂载录像器时置了参数补交标志。只有在解码循环、即此处读编码参数才安全：
+	// FFmpeg 在 ReadFrame 内就地改写它们。在包喂给 sink 之前补交，录像器才能声明
+	// 与包匹配轨道。
+	if s.paramsPending.CompareAndSwap(true, false) {
+		s.notifyParams()
+	}
 	if s.pkt.StreamIndex() != s.streamIndex {
 		if s.audioIndex >= 0 && s.pkt.StreamIndex() == s.audioIndex {
+			// The recorder sees every audio packet, seek or not: a recording is
+			// the stream, not what the operator happened to watch.
+			s.feedRecorderAudio(s.pkt)
 			s.feedAudio(s.pkt)
 		}
 		s.pkt.Unref()
 		return nil
+	}
+	// A mid-stream parameter change (an HLS playlist swapping the channel for
+	// an ad) updates the track's codec parameters in place; a recorder holding
+	// the old extradata would write a broken file. The signature is a codec id
+	// plus a few dozen bytes, so it is checked on every video packet.
+	// A standalone SEI/AUD access unit carries no picture. Feeding it to the
+	// decoder only produces "missing picture in access unit" / "no frame!"
+	// warnings and writes a useless sample into a recording. Drop it before
+	// either path; a real frame keeps its in-band SEI, which rides with its
+	// slices in the same packet and is therefore never dropped.
+	// 单独的 SEI/AUD 访问单元不含图像。交给解码器只会刷 "missing picture in
+	// access unit" / "no frame!"，还会在录像里写进无用样本。在解码与录像两条
+	// 路径之前丢掉；真实帧的内带 SEI 与切片同包，永远不会被误丢。
+	if picturelessPacket(s.pkt.Data(), s.video.CodecParameters().CodecID()) {
+		s.pkt.Unref()
+		return nil
+	}
+	vcp := s.video.CodecParameters()
+	if videoParamsChanged(vcp.CodecID(), vcp.ExtraData(), s.videoSigCodec, s.videoSigExtra) {
+		s.videoSigCodec = vcp.CodecID()
+		s.videoSigExtra = append(s.videoSigExtra[:0], vcp.ExtraData()...)
+		s.notifyParams()
 	}
 	cp := s.pkt.Clone()
 	if cp == nil {
@@ -434,6 +658,7 @@ func (s *Stream) readPacket() error {
 		return errors.New("player: 复制视频包失败")
 	}
 	s.vqueue = append(s.vqueue, cp)
+	s.feedRecorder(s.pkt)
 	s.pkt.Unref()
 	return nil
 }
@@ -616,6 +841,9 @@ func frameDuration(stream *astiav.Stream) time.Duration {
 // first also unblocks a Next parked in WritePCM. frameMu keeps a concurrent
 // Info/Duration/Size/Snapshot on the main thread from reading a freed context.
 func (s *Stream) free() {
+	// The recorder outlives the stream (it drains its queue after the decode
+	// loop stops), so only the reference is dropped here; its owner closes it.
+	s.ClearRecorder()
 	s.frameMu.Lock()
 	defer s.frameMu.Unlock()
 	s.DisableAudio()

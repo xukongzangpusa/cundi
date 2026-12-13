@@ -71,6 +71,9 @@ type prefsDoc struct {
 	// follows the OS, which is what a first run does before anything is stored.
 	// Like the level it survives 记住布局与外观 being off.
 	Lang string `json:"lang,omitempty"`
+	// RecordDir is the folder recordings go under; empty uses the default
+	// beside the executable. Like the language it survives the layout switch.
+	RecordDir string `json:"recordDir,omitempty"`
 	// WindowWidth and WindowHeight are the window's own size when it last
 	// closed, so the next start opens at the same size. Zero means none was
 	// recorded yet.
@@ -143,6 +146,7 @@ func (a *App) prefs() prefsDoc {
 		doc.AudioFocus = &focus
 		doc.Active = &active
 		doc.Lang = a.langPref
+		doc.RecordDir = a.recordDir
 		doc.WindowWidth, doc.WindowHeight = a.winWidth, a.winHeight
 		doc.ManageWidth, doc.ManageHeight = a.manageW, a.manageH
 		doc.InfoWidth, doc.InfoHeight = a.infoW, a.infoH
@@ -176,6 +180,7 @@ func (a *App) prefs() prefsDoc {
 		AudioFocus:     &focus,
 		Active:         &active,
 		Lang:           a.langPref,
+		RecordDir:      a.recordDir,
 		WindowWidth:    a.winWidth,
 		WindowHeight:   a.winHeight,
 		ManageWidth:    a.manageW,
@@ -265,6 +270,10 @@ func (a *App) loadPrefs() {
 	// comes back on every start, an empty one follows the OS again.
 	a.langPref = p.Lang
 	applyLang(a.langPref)
+	// The recording folder is where the operator's videos go, like the language:
+	// an explicit choice comes back on every start, an empty one follows the
+	// default beside the executable.
+	a.recordDir = strings.TrimSpace(p.RecordDir)
 	// 播放模式 comes back the way the operator left it, like the level and
 	// the seek step: it is how the player is watched, not where its panels sit.
 	if p.Bare != nil {

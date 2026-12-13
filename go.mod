@@ -5,11 +5,11 @@ go 1.27.3
 tool github.com/egoist/mygo/cmd/mygo
 
 require (
-	github.com/abema/go-mp4 v1.7.3
+	github.com/abema/go-mp4 v1.7.4
 	github.com/asticode/go-astiav v0.43.0
 	github.com/bluenviron/gortmplib v1.0.4
 	github.com/bluenviron/gortsplib/v5 v5.6.7
-	github.com/bluenviron/mediacommon/v2 v2.9.7-0.20261019183419-fbae29edf496
+	github.com/bluenviron/mediacommon/v2 v2.10.1
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.10.0
 	github.com/glebarez/sqlite v1.11.0

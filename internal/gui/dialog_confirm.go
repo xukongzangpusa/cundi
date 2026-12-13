@@ -16,12 +16,21 @@ import (
 // ---- deletion ----
 
 func (a *App) askDeleteSource(id string) {
+	a.askDeleteSourceAt(id, false)
+}
+
+// askDeleteSourceInManage confirms a source delete inside 分组管理's window.
+func (a *App) askDeleteSourceInManage(id string) {
+	a.askDeleteSourceAt(id, true)
+}
+
+func (a *App) askDeleteSourceAt(id string, onPeer bool) {
 	name := id
 	if src, err := a.lib.lib.GetSource(context.Background(), id); err == nil {
 		name = src.Name
 	}
 	a.lib.confirmOpen = true
-	a.lib.confirmOnPeer = false
+	a.lib.confirmOnPeer = onPeer
 	a.lib.confirmKind = "source"
 	a.lib.confirmID = id
 	a.lib.confirmName = name

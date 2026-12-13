@@ -107,9 +107,6 @@ func (a *App) View(c *ui.Context) {
 	a.renderToast(c)
 }
 
-// appVersion is the release shown beside the product name and in the about box.
-const appVersion = "0.5.13"
-
 // dividerGreen is the play list's resize line: WorkBuddy's mint green, which
 // reads as a handle rather than a border.
 var dividerGreen = ui.Hex("#10b981")

@@ -15,6 +15,8 @@ import (
 
 	"github.com/bluenviron/gortmplib"
 	gcodecs "github.com/bluenviron/gortmplib/pkg/codecs"
+
+	"github.com/xukongzangpusa/cundi/internal/crash"
 )
 
 // rtmpTarget fills the default port RTMP servers listen on, as mediamtx does:
@@ -204,6 +206,7 @@ func openRTMP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 	st := newStream(ProtoRTMP, "flv", pr)
 	st.addCloser(safeClose)
 	go func() {
+		defer crash.Recover("pull.rtmp.read")
 		defer func() { _ = pw.CloseWithError(fmt.Errorf("pull: RTMP 连接结束")) }()
 		for {
 			// The deadline is set before every read, never while a callback is

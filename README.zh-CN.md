@@ -107,6 +107,13 @@ VAAPI → VDPAU。
   步长、重启后续播。
 - **抓图。** 一键留存静帧；每路流在自己的文件夹里积累抓图，停播的窗口
   保留最后一幅画面。
+- **录像。** 每窗独立录像，存成 fMP4 文件，每小时一个；录像跨重连存活。
+  G.711 音频以 FLAC 存进同一文件；参数变化会关闭当前文件另开新文件，因此
+  中断的录像总是一组完整文件。录像目录可在菜单里选，默认放在播放器旁的
+  `records` 文件夹。
+- **崩溃留痕，不再静默退出。** `<exe 目录>/logs` 下的每日日志记录 slog 输出
+  与 FFmpeg 自身消息；goroutine panic 会把堆栈写进日志，而不是悄悄带崩窗口；
+  Windows 上原生异常还会在日志旁留下 minidump。
 - **布局与轮播。** 保存整墙排布随时恢复；按可配置间隔轮播分组。
 - **聚焦、全屏与播放模式。** 单窗压住整墙、无边到边的影片视图、如参考
   播放器一样淡入淡出的浮动控制条。
@@ -137,6 +144,8 @@ VAAPI → VDPAU。
   RTSP / RTMP 协议栈，解包后重封装为 FLV 交给 FFmpeg。
 - **[pion/webrtc](https://github.com/pion/webrtc)** —— WebRTC/WHEP 信令与
   ICE/DTLS/SRTP 接收，RTP 解包后同样重封装为 FLV。
+- **[mediacommon](https://github.com/bluenviron/mediacommon)** —— 录像器所用的
+  fMP4 复用器，用于写出分片 MP4 文件。
 - **[glebarez/sqlite](https://github.com/glebarez/sqlite) + GORM** —— 纯 Go
   的 SQLite 驱动，媒体库与偏好设置落库，不需要额外的 C 工具链。
 
@@ -161,14 +170,20 @@ Wayland（Ubuntu 22.04 及以后版本的默认会话）窗口本身没有图标
 应用读取 `<exe 目录>/configs/cundi.yaml`，首次运行自动生成；`-conf <路径>`
 可指向已存在的配置文件。重连间隔、超时、解码上限与首启外观都在其中。
 
+运行时文件都在 exe 同目录：每日日志在 `logs/`，抓图在 `snapshots/`，录像在
+`records/`（或在菜单里选的目录）。录像按流分文件夹、每小时一个文件；长期
+运行的墙需要人工清理这些目录。
+
 ## 项目结构
 
 | 路径                | 职责                                                |
 | ----------------- | ------------------------------------------------- |
 | `cmd/cundi`       | 入口、配置解析、窗口外壳                                      |
 | `internal/gui`    | 状态与原生视图：画面墙、播放列表、菜单、对话框、独立窗口                      |
-| `internal/player` | FFmpeg 解封装/解码、音画时钟、流信息                            |
-| `internal/pull`   | HTTP-FLV / WS-FLV / HLS / RTMP / RTSP 拉流，重封装为 FLV |
+| `internal/player` | FFmpeg 解封装/解码、音画时钟、流信息、录像包接收器                       |
+| `internal/pull`   | HTTP-FLV / WS-FLV / HLS / RTMP / RTSP / WHEP 拉流，重封装为 FLV |
+| `internal/record` | fMP4 录像：每小时一个文件、FLAC 音频、参数变化切文件                  |
+| `internal/crash`  | 每日日志、panic 捕获与 Windows minidump                      |
 | `internal/audio`  | Windows waveOut 与 Linux PulseAudio 输出，无 cgo       |
 | `internal/data`   | SQLite 媒体库、分组、布局、偏好                               |
 | `internal/conf`   | 配置文件与默认值                                          |
@@ -178,10 +193,13 @@ Wayland（Ubuntu 22.04 及以后版本的默认会话）窗口本身没有图标
 ```sh
 go test ./...                     # 全部测试，含真实 FFmpeg 解码用例
 go test -race ./internal/gui/     # 画面墙并发，竞态检测下运行
+go test ./internal/record/        # fMP4/FLAC 写入器；用 FFmpeg 解码录出的 G.711 文件
 ```
 
 GUI 测试无头运行：用模拟时钟与真实 sqlite 驱动同一套视图代码，测试可以
-导入片段、播放、seek、抓图，而不需要窗口。
+导入片段、播放、seek、抓图，而不需要窗口。录像测试写出真实 fMP4 文件再用
+FFmpeg 解码回读，帧头或采样数一旦出错就会让测试失败，而不是把播不了的
+录像交付出去。
 
 ## 许可
 

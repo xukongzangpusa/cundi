@@ -10,6 +10,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+
+	"github.com/xukongzangpusa/cundi/internal/crash"
 )
 
 // flvHeader is the 13-byte FLV file header: signature, version, audio+video
@@ -93,6 +95,7 @@ func openFLV(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		tr.CloseIdleConnections()
 	})
 	go func() {
+		defer crash.Recover("pull.flv.read")
 		defer pw.Close()
 		if _, err := pw.Write(flvHeader); err != nil {
 			return

@@ -18,6 +18,8 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/xukongzangpusa/cundi/internal/crash"
 )
 
 // captureSnapshot saves the picture the active window shows right now. The
@@ -52,6 +54,7 @@ func (a *App) captureCell(i int) {
 	addr := cell.addr
 	name := snapshotName(cell)
 	go func() {
+		defer crash.Recover("gui.saveSnapshot")
 		path, err := saveSnapshot(name, addr, img)
 		a.post(func() {
 			if err != nil {
@@ -87,6 +90,7 @@ func snapshotName(cell *playerCell) string {
 // instead of interrupting the picture.
 func (a *App) keepSnapshot(addr, name string, img *image.RGBA) {
 	go func() {
+		defer crash.Recover("gui.keepSnapshot")
 		if _, err := saveSnapshot(name, addr, img); err != nil {
 			a.post(func() { a.toast(T("err.snapshotSaveFailed") + message(err)) })
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/audio"
+	"github.com/xukongzangpusa/cundi/internal/crash"
 )
 
 // dockShell is the capsule every kind of window floats: two quiet rows on the
@@ -775,6 +776,7 @@ func (a *App) syncPlayerCellAudio(cell *playerCell) {
 		vol := a.cellVolume(cell)
 		seq := cell.seq
 		go func() {
+			defer crash.Recover("gui.openAudio")
 			d, err := audio.OpenWithLatency(latency)
 			a.post(func() {
 				cell.audioOpening = false

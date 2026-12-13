@@ -353,6 +353,16 @@ func (a *App) focusPlayerView(c *ui.Context) {
 		stage.Children(func() {
 			a.playerCellStage(c, i)
 			a.cellBrackets(c, i, 0)
+			// A recording is announced in the picture's top-right corner, always
+			// on, exactly as the wall's own cells announce it.
+			// 录像在画面右上角常显，与墙上的格宣布方式一致。
+			if cell.recording {
+				ui.Row(c).Absolute().Right(6).Top(6).Gap(5).AlignItems(ui.Center).IgnoreInput(true).Children(func() {
+					dot(c, ui.Hex("#ff453a"), 7)
+					ui.Text(c, T("wall.recording")).FontSize(11).Bold().
+						TextColor(ui.RGBA(255, 255, 255, 0.95)).TextShadow(0, 1, 3, ui.RGBA(0, 0, 0, 0.7)).SingleLine()
+				})
+			}
 			// The picture keeps the wall's own quiet labels: the playing dot, the
 			// sound glyph and the plain name with one soft shadow behind it.
 			playing := cell.state == cellPlaying && !cell.paused

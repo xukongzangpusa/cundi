@@ -114,6 +114,15 @@ DRM/encrypted streams.
   blank frame, loop, adjustable step, remembered positions across restarts.
 - **Snapshots.** One click keeps a still; every stream accumulates its stills
   in its own folder, and a stopped window keeps its last picture.
+- **Recording.** Each window records independently to fMP4 files, one per hour,
+  and a recording survives reconnects. G.711 audio is stored as FLAC in the
+  same file; a parameter change closes the current file and opens a fresh one,
+  so an interrupted recording is always a set of complete files. Choose the
+  folder in the menu, or accept the default `records` folder beside the player.
+- **Crash evidence, not silent exits.** A daily log under `<exe dir>/logs`
+  captures slog output and FFmpeg's own messages; goroutine panics leave a
+  stack trace in the log instead of taking the window down silently, and on
+  Windows a native fault writes a minidump next to it.
 - **Layouts and carousel.** Save a wall arrangement and restore it later;
   rotate groups on a configurable interval.
 - **Focus, full screen and playback mode.** One window over everything, a
@@ -151,6 +160,8 @@ DRM/encrypted streams.
   stacks mediamtx uses, depacketized and repackaged as FLV for FFmpeg.
 - **[pion/webrtc](https://github.com/pion/webrtc)** — WebRTC/WHEP signalling
   and ICE/DTLS/SRTP receive; the RTP is depacketized and repackaged as FLV too.
+- **[mediacommon](https://github.com/bluenviron/mediacommon)** — the fMP4
+  muxer used by the recorder to write fragmented MP4 files.
 - **[glebarez/sqlite](https://github.com/glebarez/sqlite) + GORM** — a pure-Go
   SQLite driver for the media library and preferences, so the database needs
   no C toolchain of its own.
@@ -179,14 +190,21 @@ The app reads `<exe dir>/configs/cundi.yaml`, creating it on first run;
 `-conf <path>` points it at an existing file instead. Reconnect delays,
 timeouts, decode limits and the first-run appearance all live there.
 
+Runtime files sit beside the executable: daily logs in `logs/`, snapshots in
+`snapshots/`, and recordings in `records/` (or the folder chosen in the menu).
+Recordings are split into one file per hour under a per-stream folder;
+long-running walls should prune these folders by hand.
+
 ## Project layout
 
 | Path | Responsibility |
 | --- | --- |
 | `cmd/cundi` | entry point, config resolution, window shell |
 | `internal/gui` | state and the native view: wall, play list, menus, dialogs, peer windows |
-| `internal/player` | FFmpeg demux/decode, audio clock, stream information |
-| `internal/pull` | HTTP-FLV / WS-FLV / HLS / RTMP / RTSP pulls, repackaged as FLV |
+| `internal/player` | FFmpeg demux/decode, audio clock, stream information, packet sink for recording |
+| `internal/pull` | HTTP-FLV / WS-FLV / HLS / RTMP / RTSP / WHEP pulls, repackaged as FLV |
+| `internal/record` | fMP4 recording: one file per hour, FLAC audio, parameter-change rotation |
+| `internal/crash` | daily log, panic capture and Windows minidumps |
 | `internal/audio` | Windows waveOut and Linux PulseAudio output, no cgo |
 | `internal/data` | SQLite media library, groups, layouts, preferences |
 | `internal/conf` | configuration file and defaults |
@@ -196,11 +214,14 @@ timeouts, decode limits and the first-run appearance all live there.
 ```sh
 go test ./...                     # everything, including real FFmpeg decode tests
 go test -race ./internal/gui/     # the wall's concurrency, under the race detector
+go test ./internal/record/        # fMP4/FLAC writers; decodes a recorded G.711 file
 ```
 
 The GUI tests run headless: they drive the same view code with a simulated
 clock and real sqlite, so a test can import a clip, play it, seek it and
-snapshot it without a window.
+snapshot it without a window. The recorder tests write real fMP4 files and
+decode them back with FFmpeg, so a broken frame header or sample count fails
+the suite instead of shipping as an unplayable recording.
 
 ## License
 

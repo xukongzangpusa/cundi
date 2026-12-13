@@ -48,7 +48,8 @@ type PlayerConfig struct {
 	// playlist that stops advancing or a decode that gave up. ReconnectMin is the
 	// first wait and doubles per attempt up to ReconnectMax, so a source that is
 	// restarting is picked up quickly without one that is gone being hammered.
-	// Explicit refusals (a 4xx, an unsupported protocol) never retry.
+	// A live cell retries every failure (including a 4xx or a bad stream) until
+	// the operator stops it or the attempt is cancelled; see gui.retryable.
 	Reconnect    bool     `yaml:"reconnect"`
 	ReconnectMin Duration `yaml:"reconnect_min"`
 	ReconnectMax Duration `yaml:"reconnect_max"`

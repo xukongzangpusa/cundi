@@ -24,6 +24,8 @@ import (
 
 	"github.com/asticode/go-astiav"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/xukongzangpusa/cundi/internal/crash"
 )
 
 // ErrClosed is what a Stream answers once it has been closed.
@@ -170,6 +172,29 @@ type Stream struct {
 	audioStream *astiav.Stream
 	audioIndex  int
 	audio       *audioChain
+	// audioOnly marks a stream with no video track at all. Such a stream has
+	// no decoder and no picture: Next drives the demuxer so audio and a
+	// recorder still receive packets, and shows a static placeholder instead.
+	// audioOnly is set once in probe, before the stream is handed out, and is
+	// never written again, so Next/Snapshot/Rewind may read it without a lock.
+	audioOnly bool
+
+	// recMu guards recSink, which is attached from the main thread (a cell
+	// starts recording) while packets are fed on the decode loop.
+	recMu   sync.Mutex
+	recSink PacketSink
+	// videoSigCodec/videoSigExtra are the video track's parameters as last
+	// reported to the recorder; the decode loop compares them packet by packet
+	// to catch a mid-stream change. extra is a private copy: CodecParameters
+	// owns the bytes ExtraData returns, which may change underneath us.
+	videoSigCodec astiav.CodecID
+	videoSigExtra []byte
+	// paramsPending asks the decode loop to re-report the codec parameters on
+	// its next packet. SetRecorder runs on the main thread, where reading
+	// AVCodecParameters would race FFmpeg updating them in ReadFrame (an HLS
+	// swap changes them in place); setting a flag and letting the decode loop
+	// read them keeps that access on one goroutine.
+	paramsPending atomic.Bool
 
 	// videoBasePts anchors the sync correction below; lastPts tracks frame gaps.
 	videoBasePts int64
@@ -389,6 +414,13 @@ func (s *Stream) Snapshot() *image.RGBA {
 	return cloneRGBA(s.img)
 }
 
+// audioOnlyFrameDur is how long each placeholder picture shows for a stream
+// with no video. It is deliberately slow: there is no picture to refresh, so
+// the frame only paces how often the decode loop tops up the audio sink and
+// feeds the recorder. A fifth of a second keeps both supplied without a busy
+// loop.
+const audioOnlyFrameDur = 200 * time.Millisecond
+
 // cloneRGBA copies a picture, pixels and all, so a snapshot never aliases the
 // buffer the decoder overwrites with its next frame. convert always hands out an
 // *image.RGBA, so anything else has no pixels to keep.
@@ -413,9 +445,35 @@ func (s *Stream) SetLowLatency(on bool) { s.lowLatency.Store(on) }
 
 // Next decodes the next picture. io.EOF ends the video; any other error ends it
 // with that error, which the player surfaces through Err.
-func (s *Stream) Next() (ui.VideoFrame, error) {
+func (s *Stream) Next() (frame ui.VideoFrame, err error) {
+	// The renderer runs this on the window's paint goroutine, where a panic
+	// takes the whole process down without a line to show for it — there is
+	// no console to print to. A caught panic marks the stream dead: the
+	// FFmpeg state that broke mid-decode is not one to feed again, and the
+	// error returned here is the picture the wall shows instead, with the
+	// stack kept in the log for the real cause.
+	defer func() {
+		if r := recover(); r != nil {
+			crash.Note("player.decode", r)
+			s.closed.Store(true)
+			frame, err = ui.VideoFrame{}, fmt.Errorf("player: %v", r)
+		}
+	}()
 	if s.closed.Load() {
 		return ui.VideoFrame{}, ErrClosed
+	}
+	// An audio-only stream has no decoder to pull frames from. Drive the
+	// demuxer here instead: audio packets reach the sink and the recorder, and
+	// the placeholder picture keeps the video player's frame loop alive. The
+	// first frame was already queued in probe, so creating the player never
+	// waits on the network.
+	if s.audioOnly {
+		if s.pending != nil {
+			f := *s.pending
+			s.pending = nil
+			return f, nil
+		}
+		return s.nextAudioFrame()
 	}
 	s.catchUpLive()
 	// A file's sound must not wait for the picture decoder to run out of
@@ -503,11 +561,18 @@ func (s *Stream) Rewind() error {
 	}
 	// go-astiav exposes no avcodec_flush_buffers, so a clean decoder is a fresh
 	// one: drop the old context and its pre-seek reference frames, then reopen.
-	s.freeCodec()
-	if err := s.openCodec(); err != nil {
-		return err
+	// An audio-only stream has no video decoder to flush; its audio chain
+	// rebuilds itself if the parameters change on the resampled frames.
+	if !s.audioOnly {
+		s.freeCodec()
+		if err := s.openCodec(); err != nil {
+			return err
+		}
 	}
 	s.eof, s.havePts, s.pending = false, false, nil
+	if s.audioOnly {
+		s.pending = &ui.VideoFrame{Image: s.img, Duration: s.frameDur}
+	}
 	s.flushed = false
 	s.videoBaseSet = false
 	s.resetAudioClock()
@@ -594,6 +659,7 @@ func (s *Stream) arm() {
 // callback inside its own blocking loops, so this is what turns a dead camera
 // into an error instead of a hung goroutine.
 func (s *Stream) watch() {
+	defer crash.Recover("player.watch")
 	defer close(s.watchDone)
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()

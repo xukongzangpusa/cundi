@@ -335,7 +335,7 @@ func (a *App) manageSourceRow(c *ui.Context, s data.MediaSource) {
 		if a.manageGroupMovable(st.manageGroup) {
 			a.gmMini(c, T("manage.move"), false, func() { a.beginTransferInManage(s.ID, false) })
 		}
-		a.gmMini(c, T("common.delete"), true, func() { a.askDeleteSource(s.ID) })
+		a.gmMini(c, T("common.delete"), true, func() { a.askDeleteSourceInManage(s.ID) })
 	})
 }
 
