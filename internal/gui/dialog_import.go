@@ -32,7 +32,7 @@ import (
 var importVideoExts = []string{
 	"mp4", "mkv", "mov", "avi", "webm", "m4v", "wmv", "flv", "ts", "mpg",
 	"mpeg", "3gp", "rmvb", "rm", "asf", "vob", "m2ts", "mts", "ogv", "divx",
-	"f4v", "3g2", "m2v", "mxf", "wtv",
+	"f4v", "3g2", "m2v", "mxf", "wtv", "pcap", "pcapng", "cap", "rtp",
 }
 
 // importVideoFilter is the file picker's filter, named in the language the

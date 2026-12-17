@@ -84,6 +84,20 @@ func WithAudioPrefill(d time.Duration) Option {
 	}
 }
 
+// WithDuration states the input's length for a source that cannot report one
+// itself. A container read back from a pipe has no duration field FFmpeg can
+// read, so Duration would stay zero and the transport bar would treat a film of
+// known length as a live stream; the caller that built the pipe knows the
+// length instead (a packet capture measures it from the RTP timestamps) and
+// states it here.
+func WithDuration(d time.Duration) Option {
+	return func(s *Stream) {
+		if d > 0 {
+			s.length = d
+		}
+	}
+}
+
 // WithLowLatency asks for the least delay a live source can show: the video
 // decoder is told not to hold pictures back, the picture stops tracking the
 // audio clock, and the demuxer stops probing frame rate. The puller's pipe is
@@ -142,9 +156,12 @@ type Stream struct {
 	maxHeight atomic.Int32
 	audioSink AudioSink
 	// start is where in a seekable input this stream began (WithStart);
-	// prefill is how far ahead the audio sink is kept (WithAudioPrefill).
+	// prefill is how far ahead the audio sink is kept (WithAudioPrefill);
+	// length is the stated duration of an input that cannot report one
+	// itself (WithDuration), zero when the container carries its own.
 	start   time.Duration
 	prefill time.Duration
+	length  time.Duration
 	// lowLatency is read by the decoding goroutine and written by the main
 	// thread when the menu switch flips, so it is atomic.
 	lowLatency atomic.Bool
@@ -380,8 +397,12 @@ func (s *Stream) URL() string { return s.url }
 func (s *Stream) StartOffset() time.Duration { return s.start }
 
 // Duration reports the input's length, zero when the container does not carry
-// one (a live stream). ui.VideoPlayer reads it through its Duration method.
+// one (a live stream) and the caller stated none either. ui.VideoPlayer reads
+// it through its Duration method.
 func (s *Stream) Duration() time.Duration {
+	if s.length > 0 {
+		return s.length
+	}
 	s.frameMu.Lock()
 	defer s.frameMu.Unlock()
 	if s.fc == nil {

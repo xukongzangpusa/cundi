@@ -1,0 +1,356 @@
+// 南无飒哆喃 三藐三菩陀 俱胝喃 怛侄他 唵 折隶主隶 准提 娑哈。唵 部林。
+// na mo sa duo na, san miao san pu tuo, ju zhi na, da zha tuo, ong, zhe li zhu li, zhun ti, suo ha. ong, bu len.
+// author: xukongzangpusa
+// email: 459685578@qq.com
+
+// Package capture turns a packet capture written by Wireshark or tcpdump into
+// the continuous MPEG-PS byte stream FFmpeg can demux, so a GB28181 recording
+// can be played straight from the file it was saved in.
+//
+// The bytes are not copied into a new container: the RTP payloads of the
+// capture are the PS stream the sender put on the wire, so concatenating them
+// in capture order reproduces that stream. The package also reports what the
+// capture holds and what is wrong with it, which the event panel shows beside
+// the picture instead of leaving a silent black window.
+package capture
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Kind is the capture file format.
+type Kind string
+
+const (
+	KindUnknown Kind = ""
+	KindPCAP    Kind = "pcap"
+	KindPCAPNG  Kind = "pcapng"
+	KindRTPDump Kind = "rtpdump"
+)
+
+// Level is how a problem affects playback.
+type Level int
+
+const (
+	// LevelInfo is worth telling the operator but does not spoil playback.
+	LevelInfo Level = iota
+	// LevelWarn marks a capture that plays with a visible defect, such as a
+	// recording that starts mid-stream.
+	LevelWarn
+	// LevelError marks a capture that cannot play at all.
+	LevelError
+)
+
+// Problem is one finding about a capture. Code is an i18n key the event panel
+// resolves; Args fill its placeholders. The package never carries UI wording.
+type Problem struct {
+	Level Level
+	Code  string
+	Args  []any
+}
+
+// Problem codes.
+const (
+	CodeTooLarge        = "capture.tooLarge"
+	CodeNoRTP           = "capture.noRtp"
+	CodeNotPS           = "capture.notPs"
+	CodeMidStream       = "capture.midStream"
+	CodeGaps            = "capture.gaps"
+	CodeMultiSSRC       = "capture.multiSsrc"
+	CodePSMMissing      = "capture.psmMissing"
+	CodeAudioUnknown    = "capture.audioUnknown"
+	CodeLinkUnsupported = "capture.linkUnsupported"
+	CodeTruncated       = "capture.truncated"
+	CodeTCPGap          = "capture.tcpGap"
+	CodeTCPResync       = "capture.tcpResync"
+	CodeNoVideo         = "capture.noVideo"
+)
+
+// StreamInfo is one RTP stream (one SSRC) the capture carries.
+type StreamInfo struct {
+	SSRC        uint32
+	Packets     int
+	Bytes       int64
+	PayloadType uint8
+	// Primary is a PS stream that is actually played.
+	Primary bool
+}
+
+// Info is the result of reading a capture: what it holds, what can be played
+// and what is wrong with it.
+type Info struct {
+	Kind       Kind
+	Path       string
+	Size       int64
+	Packets    int
+	RTPPackets int
+	UDPPackets int
+	TCPPackets int
+	Streams    []StreamInfo
+	VideoCodec string
+	AudioCodec string
+	Duration   time.Duration
+	TrimBytes  int64
+	Problems   []Problem
+	// Playable reports whether at least one PS stream was found.
+	Playable bool
+}
+
+// Error is a capture that cannot be played. Info still carries the findings, so
+// the caller can show exactly why instead of a generic failure.
+type Error struct {
+	Info *Info
+	Why  string
+}
+
+func (e *Error) Error() string { return e.Why }
+
+// Errors this package answers without a capture to describe.
+var (
+	ErrNotCapture = errors.New("不是可识别的抓包文件（支持 pcap / pcapng / rtpdump）")
+)
+
+// maxCaptureSize bounds what Open will load. A capture is held in memory while
+// it plays, so an oversized one is refused with a sentence instead of a swap
+// storm.
+const maxCaptureSize = 1 << 30
+
+// mediaScans bounds the bytes scanned for PS markers while the file is
+// classified. A capture that starts mid-GOP keeps its first pack header tens of
+// kilobytes in, so a small window would misread a valid file as non-PS.
+const mediaScanBudget = 1 << 20
+
+// codecScanBudget bounds the bytes concatenated to read the PSM and the video
+// elementary stream's parameter sets.
+const codecScanBudget = 4 << 20
+
+// psPackStart is the MPEG-PS pack header. Its presence is what tells a PS
+// transport stream apart from a bare H.264/H.265 RTP payload.
+var psPackStart = []byte{0x00, 0x00, 0x01, 0xBA}
+
+// IsCaptureFile reports whether a path names a capture this package opens. The
+// extension is the only signal available before the file is read, and the file
+// picker and the wall both need it without touching the disk.
+func IsCaptureFile(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".pcap", ".cap", ".pcapng", ".rtp":
+		return true
+	}
+	return false
+}
+
+// KindOf names the format an extension promises. The content still decides:
+// Open sniffs the bytes.
+func KindOf(path string) Kind {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".pcap", ".cap":
+		return KindPCAP
+	case ".pcapng":
+		return KindPCAPNG
+	case ".rtp":
+		return KindRTPDump
+	}
+	return KindUnknown
+}
+
+// sniff reads the magic at the head of a capture.
+func sniff(data []byte) (Kind, error) {
+	switch {
+	case len(data) >= 24 && (bytes.Equal(data[:4], []byte{0xD4, 0xC3, 0xB2, 0xA1}) ||
+		bytes.Equal(data[:4], []byte{0xA1, 0xB2, 0xC3, 0xD4}) ||
+		bytes.Equal(data[:4], []byte{0x4D, 0x3C, 0xB2, 0xA1}) ||
+		bytes.Equal(data[:4], []byte{0xA1, 0xB2, 0x3C, 0x4D})):
+		return KindPCAP, nil
+	case len(data) >= 12 && bytes.Equal(data[:4], []byte{0x0A, 0x0D, 0x0D, 0x0A}):
+		return KindPCAPNG, nil
+	case bytes.HasPrefix(data, []byte("#!rtpplay")):
+		return KindRTPDump, nil
+	}
+	return KindUnknown, ErrNotCapture
+}
+
+// frame is one RTP payload selected for playback, with where its useful bytes
+// begin (skip drops the head that precedes the first PS pack header).
+type frame struct {
+	ssrc    uint32
+	seq     uint16
+	ts      uint32
+	payload []byte
+	skip    int
+}
+
+// Stream is the byte stream handed to player.OpenSource. Read yields the
+// concatenated RTP payloads of the capture in order, which is the MPEG-PS
+// stream the sender produced.
+type Stream struct {
+	format string
+	info   *Info
+	// start is the media time of the first frame this stream will read: zero
+	// when it begins at the recording's first pack header, and the key frame's
+	// own time after OpenFrom moved the start.
+	start time.Duration
+
+	mu     sync.Mutex
+	frames []frame
+	next   int
+	cur    []byte
+	closed bool
+}
+
+// Format is the FFmpeg demuxer that understands the bytes Read yields.
+func (s *Stream) Format() string { return s.format }
+
+// Info is what the capture held when it was opened.
+func (s *Stream) Info() *Info { return s.info }
+
+// Read hands the captured PS bytes to FFmpeg, one frame at a time.
+func (s *Stream) Read(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0, ErrClosed
+	}
+	for len(s.cur) == 0 {
+		if s.next >= len(s.frames) {
+			return 0, io.EOF
+		}
+		f := s.frames[s.next]
+		s.next++
+		if f.skip < 0 || f.skip >= len(f.payload) {
+			continue
+		}
+		s.cur = f.payload[f.skip:]
+	}
+	n := copy(p, s.cur)
+	s.cur = s.cur[n:]
+	return n, nil
+}
+
+// Close releases the capture. It is safe to call twice and from inside a read.
+func (s *Stream) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	s.frames = nil
+	s.cur = nil
+	s.mu.Unlock()
+	return nil
+}
+
+// ErrClosed is what reads answer once Close ran.
+var ErrClosed = errors.New("capture: 抓包播放已关闭")
+
+// Start is the media time of the first frame this stream will read: zero when
+// it begins at the recording's first pack header, and the key frame's own time
+// after OpenFrom moved the start. The transport adds it to the decoder's
+// position so the clock stays the recording's, not the piece's.
+func (s *Stream) Start() time.Duration { return s.start }
+
+// Open reads a capture from its beginning, reports what it holds, and returns
+// the stream that yields its PS bytes. A capture without a playable stream
+// answers *Error with the Info attached, so the caller can name every finding.
+func Open(path string) (*Stream, *Info, error) { return OpenFrom(path, 0) }
+
+// OpenFrom reads a capture and starts it at the key frame nearest before at.
+// A PS stream cannot be entered anywhere else: a picture decoded from a P-frame
+// whose references were skipped is garbage until the next I-frame arrives, so
+// the start is pulled back to one. Start names where that is, and a capture
+// with no key frame at all (a recording stitched from slices) falls back to its
+// beginning.
+func OpenFrom(path string, at time.Duration) (*Stream, *Info, error) {
+	s, info, err := open(path)
+	if err != nil || s == nil || at <= 0 {
+		return s, info, err
+	}
+	s.seekTo(at)
+	return s, info, nil
+}
+
+func open(path string) (*Stream, *Info, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("capture: 抓包文件不可读: %w", err)
+	}
+	if fi.Size() > maxCaptureSize {
+		info := &Info{Path: path, Size: fi.Size(), Problems: []Problem{{
+			Level: LevelError, Code: CodeTooLarge, Args: []any{humanSize(fi.Size())},
+		}}}
+		return nil, info, &Error{Info: info, Why: "抓包文件太大，超过 1 GiB 的播放上限"}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("capture: 抓包文件不可读: %w", err)
+	}
+
+	info := &Info{Path: path, Size: int64(len(data))}
+	kind, err := sniff(data)
+	if err != nil {
+		return nil, info, err
+	}
+	info.Kind = kind
+
+	var records []record
+	switch kind {
+	case KindPCAP:
+		records, err = parsePCAP(data, info)
+	case KindPCAPNG:
+		records, err = parsePCAPNG(data, info)
+	case KindRTPDump:
+		records, err = parseRTPDump(data, info)
+	}
+	if err != nil {
+		return nil, info, err
+	}
+	info.Packets = len(records)
+
+	frames := extractFrames(records, info, &info.Problems)
+	info.RTPPackets = len(frames)
+	if info.RTPPackets == 0 {
+		info.Problems = append(info.Problems, Problem{
+			Level: LevelError, Code: CodeNoRTP,
+			Args: []any{info.Packets, info.UDPPackets, info.TCPPackets},
+		})
+		return nil, info, &Error{Info: info, Why: "抓包里没有 RTP 媒体流，无法播放"}
+	}
+
+	playFrames, ok := buildStream(frames, info, &info.Problems)
+	if !ok {
+		return nil, info, &Error{Info: info, Why: "抓包里的 RTP 载荷不是可播放的 GB28181 PS 流"}
+	}
+	info.Playable = true
+
+	sort.SliceStable(playFrames, func(i, j int) bool { return playFrames[i].order < playFrames[j].order })
+	out := make([]frame, 0, len(playFrames))
+	for _, f := range playFrames {
+		out = append(out, frame{ssrc: f.ssrc, seq: f.seq, ts: f.ts, payload: f.payload, skip: f.skip})
+	}
+	if info.TrimBytes > 0 && info.Kind != KindRTPDump {
+		info.Problems = append(info.Problems, Problem{
+			Level: LevelWarn, Code: CodeMidStream, Args: []any{info.TrimBytes},
+		})
+	}
+
+	return &Stream{format: "mpeg", info: info, frames: out}, info, nil
+}
+
+// humanSize renders a byte count the way the event lines read it.
+func humanSize(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for v := n / unit; v >= unit; v /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGT"[exp])
+}

@@ -78,6 +78,12 @@ The file picker and drag-and-drop accept these 25 container extensions:
 `.m2ts` `.mts` `.mpg` `.mpeg` `.m2v` `.vob` `.3gp` `.3g2` `.ogv` `.rm`
 `.rmvb` `.divx` `.f4v` `.mxf` `.wtv`
 
+Packet captures open as local files too: `.pcap`, `.pcapng`, `.cap` and
+`.rtp` (Wireshark's RTPDump export). They get a chapter of their own below —
+[GB28181 captures](#gb28181-captures-the-file-is-the-proof) — because reading a
+GB28181 recording back into playable video is something this desktop does that
+general-purpose players do not.
+
 ### Codecs
 
 | | Local files | Live pulls |
@@ -92,10 +98,100 @@ D3D11VA → DXVA2 on Windows, VAAPI → VDPAU on Linux.
 **Not supported yet:** SRT and HLS with fMP4 (both on the Roadmap), plus
 DRM/encrypted streams.
 
+## GB28181 captures: the file is the proof
+
+A GB28181 camera sends video only after a SIP exchange has opened a media
+channel, and what it sends is MPEG-PS inside RTP — not a container any player
+opens. So when a picture is missing, "is the camera sending anything playable?"
+is normally a question you cannot answer without the platform, the signalling
+and a working INVITE. Even with all three, a black window still does not say
+whether the device, the network or the demuxer is at fault.
+
+Cundi answers the question from the wire. Record the network once — tcpdump on
+the server, Wireshark beside the camera, wherever the packets pass — and open
+the capture in a window like any film. No SIP, no platform, no re-muxing: the
+RTP payloads are the PS stream the camera produced, so the player reads them
+back out and hands them to FFmpeg. If the packets hold a playable stream it
+plays; if they do not, the event panel says why, in the same second.
+
+That is the feature: **a capture is the evidence**. Whether a device really
+encodes H.264 at 1080p, whether the stream survives the hop through the
+signalling server, whether "no picture" is a camera fault or a platform one —
+one file, opened here, answers it before anything is touched.
+
+### What it accepts
+
+| Format | Notes |
+| --- | --- |
+| `.pcap`, `.cap` | Classic libpcap. Ethernet (with VLAN), raw IP, Linux SLL/SLL2, loopback and the usual tunnel link types |
+| `.pcapng` | Wireshark's default format, including captures merged from several interfaces |
+| `.rtp` | Wireshark's RTPDump export (`#!rtpplay1.0`), the smallest possible recording |
+
+Transport is not assumed: UDP media is read directly, and media carried over
+TCP (RFC 4571 two-byte framing) is reassembled by sequence number first, so a
+capture taken on the server side of a TCP proxy still plays. A file that holds
+several SSRCs is separated by source: the media stream plays on its own, and the
+stray packets a device interleaves with it do not disturb the picture.
+
+### What it reports before you touch the platform
+
+- **Codec** — H.264, H.265, MPEG-2 video and G.711 A-law/μ-law, AAC or MPEG
+  audio, read from the Program Stream Map, or from the elementary stream itself
+  when the map is absent.
+- **Length** — the span of the RTP timestamps, known the moment the file opens,
+  so the transport shows a clock and a real end instead of treating the capture
+  as live.
+- **Where the recording begins** — a capture started after the stream was
+  already running is trimmed to its first pack header and marked as mid-stream.
+- **What is missing** — sequence-number gaps (packet loss, which shows as
+  smeared or frozen pictures), a missing Program Stream Map, an unknown audio
+  codec, a truncated last record, a link type the reader cannot follow.
+
+Every finding is written to the event panel with the window's name in front of
+it and kept in that window's log, so a capture that cannot play explains itself
+instead of leaving a silent black rectangle.
+
+### Seeking
+
+A PS stream cannot be entered at an arbitrary byte: a picture decoded from a
+P-frame whose references were skipped is garbage until the next I-frame. A jump
+therefore lands on the **key frame nearest before** the target — H.264 IDR,
+H.265 IRAP, MPEG-2 sequence header — and then back to the pack header the
+demuxer needs to lock on, so the picture is clean from the first frame. The
+transport bar, the ±N s buttons and the arrow keys all work, the clock stays the
+recording's own (`00:03 / 00:11`), and a jump falls back by up to one GOP —
+1–2 s for a typical camera, longer for a device with a long I-frame interval.
+
+A capture has no saved place: positions are not remembered between sessions, and
+从头播放 reopens the file from its first pack.
+
+### Recording one
+
+```
+# on the media server, one file per call
+tcpdump -i any -s 0 -w gb28181.pcap 'udp portrange 30000-40000'
+```
+
+Or in Wireshark: capture with the filter `rtp`, then *File → Save As* as pcapng.
+Either file drops straight onto a window.
+
+### Limits
+
+- Captures up to 1 GiB; the whole file is read and indexed before the first
+  picture, so a multi-gigabyte capture is refused rather than half-played.
+- The video must be a codec the linked FFmpeg build decodes, the same rule as
+  every other local file.
+- A capture is one-way evidence: it proves what the camera sent, not what the
+  platform did with it afterwards.
+
 ## Features
 
 - **Video wall, 1–64 splits.** Every window owns its address, decoder, picture
   and reconnect loop; stopping one never touches a neighbour.
+- **GB28181 captures play as files.** A tcpdump or Wireshark capture of the
+  RTP/PS a camera sends opens directly — no SIP, no platform, no re-muxing — and
+  the event panel names what the capture holds and what is wrong with it. See
+  [the chapter above](#gb28181-captures-the-file-is-the-proof).
 - **Live and local sources.** HTTP(S)-FLV, WS(S)-FLV, HLS, RTMP(S), RTSP,
   WebRTC (WHEP) and local video files, all decoded locally with FFmpeg
   (hardware decoding

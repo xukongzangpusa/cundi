@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/audio"
+	"github.com/xukongzangpusa/cundi/internal/capture"
 	"github.com/xukongzangpusa/cundi/internal/crash"
 	"github.com/xukongzangpusa/cundi/internal/player"
 	"github.com/xukongzangpusa/cundi/internal/pull"
@@ -85,9 +86,12 @@ func (a *App) playPlayerCell(i int) {
 	cell.local = local
 	// An explicit play starts the attempts over; a reconnect keeps counting.
 	cell.attempt = 0
-	// A local file picks up where it stopped, so a film survives a restart.
+	// A local file picks up where it stopped, so a film survives a restart. A
+	// capture cannot: it is read forward only, so it always starts over.
 	if local {
-		if sec := a.positionOf(raw); sec > 0 {
+		if isCaptureAddress(raw) {
+			cell.resume = 0
+		} else if sec := a.positionOf(raw); sec > 0 {
 			cell.resume = time.Duration(sec * float64(time.Second))
 		} else {
 			cell.resume = 0
@@ -212,9 +216,10 @@ func (a *App) openPlayerCell(i int) {
 		// A local file is handed to FFmpeg directly; a network address is pulled
 		// by internal/pull first, so FFmpeg only ever sees a byte stream.
 		var (
-			ps  *pull.Stream
-			s   *player.Stream
-			err error
+			ps      *pull.Stream
+			s       *player.Stream
+			err     error
+			capInfo *capture.Info
 		)
 		if local {
 			// A file that is gone or unreadable is reported as such before the
@@ -224,6 +229,20 @@ func (a *App) openPlayerCell(i int) {
 			path := localFilePath(raw)
 			if _, statErr := os.Stat(path); statErr != nil {
 				err = fmt.Errorf(T("err.localFileUnavailable"), statErr)
+			} else if capture.IsCaptureFile(path) {
+				// A capture is not a container FFmpeg opens: it is a recording of
+				// the wire, so the RTP payloads are read back out here and the
+				// resulting PS stream is what the demuxer sees.
+				var cs *capture.Stream
+				cs, capInfo, err = capture.Open(path)
+				if err == nil {
+					// The PS stream comes out of a pipe, so FFmpeg cannot report
+					// a length; the packets' timestamps already say how long the
+					// recording is, and the transport bar needs that to show a
+					// clock instead of treating the capture as live.
+					capOpts := append(append([]player.Option{}, opts...), player.WithDuration(capInfo.Duration))
+					s, err = player.OpenSource(ctx, cs, cs.Format(), capOpts...)
+				}
 			} else {
 				s, err = player.Open(ctx, path, opts...)
 			}
@@ -244,6 +263,9 @@ func (a *App) openPlayerCell(i int) {
 				if cell.seq != seq {
 					return
 				}
+				// The findings explain the failure even when the decoder never
+				// opened: the capture is readable, its contents are the problem.
+				a.reportCapture(i, capInfo)
 				a.playerCellFailed(i, err)
 			})
 			return
@@ -256,6 +278,7 @@ func (a *App) openPlayerCell(i int) {
 				}
 				return
 			}
+			a.reportCapture(i, capInfo)
 			// probe closed the sink when the stream had no audio track.
 			if sink != nil && !s.AudioEnabled() {
 				_ = sink.Close()
@@ -646,7 +669,9 @@ func (a *App) localPosition(cell *playerCell) time.Duration {
 // keys on the address the stream opened with, so a row bound over the cell is
 // never credited with the old file's place.
 func (a *App) storeLocalPosition(cell *playerCell) {
-	if !cell.local || cell.video == nil {
+	// A capture has no seekable place to remember; storing one would make the
+	// next play ask a pipe to start at an offset it cannot reach.
+	if !cell.local || cell.video == nil || a.cellHoldsCapture(cell) {
 		return
 	}
 	path := cell.playAddr
@@ -712,10 +737,14 @@ func (a *App) seekLocalCell(i int, target time.Duration) {
 	// position is playing, so the knob never springs back to the old place.
 	cell.seekTo, cell.seekSet, cell.seekDrag = target, true, false
 	cell.resume = target
-	if target >= positionResumeMin {
-		a.rememberPosition(cell.addr, target.Seconds())
-	} else {
-		a.forgetPosition(cell.addr)
+	// A capture has no saved place to return to; only a real file's position
+	// outlives the session.
+	if !a.cellHoldsCapture(cell) {
+		if target >= positionResumeMin {
+			a.rememberPosition(cell.addr, target.Seconds())
+		} else {
+			a.forgetPosition(cell.addr)
+		}
 	}
 	a.cellLog(i, eventInfo, T("msg.seekToPrefix")+mediaClock(target))
 	a.reopenLocalCell(i, target)
@@ -743,11 +772,35 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 	go func() {
 		defer crash.Recover("gui.openLocalSeek")
 		defer cancel()
-		s, err := player.Open(ctx, localFilePath(raw),
-			player.WithTimeout(timeout),
-			player.WithHardwareDecode(a.cfg.Player.HardwareDecode),
-			player.WithStart(target),
-			player.WithAudioPrefill(localAudioPrefill))
+		var (
+			s        *player.Stream
+			err      error
+			capStart time.Duration
+		)
+		isCap := isCaptureAddress(raw)
+		if isCap {
+			// A capture is reread and entered at the key frame nearest before
+			// the target: a PS stream cannot be joined anywhere else, and the
+			// packets' own clock says where that key frame sits.
+			var cs *capture.Stream
+			var capInfo *capture.Info
+			cs, capInfo, err = capture.OpenFrom(localFilePath(raw), target)
+			if err == nil {
+				capStart = cs.Start()
+				capOpts := append([]player.Option{},
+					player.WithTimeout(timeout),
+					player.WithHardwareDecode(a.cfg.Player.HardwareDecode),
+					player.WithAudioPrefill(localAudioPrefill),
+					player.WithDuration(capInfo.Duration))
+				s, err = player.OpenSource(ctx, cs, cs.Format(), capOpts...)
+			}
+		} else {
+			s, err = player.Open(ctx, localFilePath(raw),
+				player.WithTimeout(timeout),
+				player.WithHardwareDecode(a.cfg.Player.HardwareDecode),
+				player.WithStart(target),
+				player.WithAudioPrefill(localAudioPrefill))
+		}
 		if err != nil {
 			a.post(func() {
 				if cell.seq == seq {
@@ -778,7 +831,13 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 			if img := s.Snapshot(); img != nil {
 				cell.snap = ui.NewBitmap(img)
 			}
-			cell.startAt = s.StartOffset()
+			if isCap {
+				// The pipe itself starts at zero, but the bytes are the capture
+				// from capStart on, so the clock must say so.
+				cell.startAt = capStart
+			} else {
+				cell.startAt = s.StartOffset()
+			}
 			cell.playAddr = raw
 			cell.seekSet, cell.seekDrag = false, false
 			cell.resume = target
@@ -818,6 +877,13 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 func (a *App) restartLocalCell(i int) {
 	cell := &a.playerPage.cells[i]
 	if !cell.local || cell.video == nil || cell.stream == nil {
+		return
+	}
+	if a.cellHoldsCapture(cell) {
+		// There is no offset to reopen at, but starting over is just another
+		// open: stop the old read and let the cell pull the capture again.
+		a.stopPlayerCell(i)
+		a.playPlayerCell(i)
 		return
 	}
 	a.forgetPosition(cell.addr)

@@ -68,6 +68,9 @@ var videoExtensions = map[string]bool{
 	".mpeg": true, ".3gp": true, ".rmvb": true, ".rm": true, ".asf": true,
 	".vob": true, ".m2ts": true, ".mts": true, ".ogv": true, ".divx": true,
 	".f4v": true, ".3g2": true, ".m2v": true, ".mxf": true, ".wtv": true,
+	// A packet capture is read back into the PS stream it recorded, so the wall
+	// accepts it where it accepts any other local file.
+	".pcap": true, ".cap": true, ".pcapng": true, ".rtp": true,
 }
 
 // localFilePath turns a file:// URL into the path FFmpeg opens, including the

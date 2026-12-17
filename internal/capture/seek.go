@@ -1,0 +1,116 @@
+// 南无飒哆喃 三藐三菩陀 俱胝喃 怛侄他 唵 折隶主隶 准提 娑哈。唵 部林。
+// na mo sa duo na, san miao san pu tuo, ju zhi na, da zha tuo, ong, zhe li zhu li, zhun ti, suo ha. ong, bu len.
+// author: xukongzangpusa
+// email: 459685578@qq.com
+
+package capture
+
+import (
+	"bytes"
+	"time"
+)
+
+// seekRewindFrames bounds how far back the start may be pulled to reach a pack
+// header. GB28181 sends one pack per access unit, so the key frame's own payload
+// almost always begins with one; the bound only stops a stitched stream from
+// turning a jump into a full rewind.
+const seekRewindFrames = 32
+
+// startCode is the 3-byte start prefix of every PS and NAL header.
+var startCode = []byte{0, 0, 1}
+
+// keyFrame reports whether a PS payload carries a random access point: an
+// H.264 IDR, an H.265 IRAP picture, or an MPEG-2 sequence header. It scans the
+// whole payload because the key picture follows the pack and PES headers.
+func keyFrame(p []byte) bool {
+	for off := 0; off < len(p); {
+		k := bytes.Index(p[off:], startCode)
+		if k < 0 {
+			return false
+		}
+		k += off
+		if k+3 >= len(p) {
+			return false
+		}
+		b := p[k+3]
+		if b == 0xb3 || b == 0xb8 {
+			// MPEG-2 sequence header / GOP header: the only restart points that
+			// codec has, and the one case where the top bit is set on purpose.
+			return true
+		}
+		if b&0x80 != 0 {
+			// forbidden_zero_bit: not a NAL header at all.
+			off = k + 3
+			continue
+		}
+		if b&0x1f == 5 {
+			// H.264 IDR slice.
+			return true
+		}
+		if t := (b >> 1) & 0x3f; t >= 16 && t <= 21 {
+			// H.265 BLA_W_LP .. CRA_NUT: every one may start decoding.
+			return true
+		}
+		off = k + 3
+	}
+	return false
+}
+
+// payloadOf is the bytes this frame will actually hand to the demuxer.
+func payloadOf(f frame) []byte {
+	if f.skip < 0 || f.skip >= len(f.payload) {
+		return nil
+	}
+	return f.payload[f.skip:]
+}
+
+// seekTo moves the stream's start to the key frame nearest before at and pays
+// the demuxer the pack header it needs to lock on. It runs once, before any
+// read, so the stream is not locked.
+func (s *Stream) seekTo(at time.Duration) {
+	frames := s.frames
+	if len(frames) < 2 {
+		return
+	}
+	base := frames[0].ts
+	ticks := uint32(at.Nanoseconds() * 90000 / int64(time.Second))
+	if ticks == 0 {
+		return
+	}
+
+	// The last frame at or before the target; timestamps wrap at 32 bits, so
+	// the unsigned distance from the first one is the clock read forward.
+	idx := 0
+	for i, f := range frames {
+		if f.ts-base <= ticks {
+			idx = i
+			continue
+		}
+		break
+	}
+
+	key := -1
+	for i := idx; i >= 0; i-- {
+		if keyFrame(payloadOf(frames[i])) {
+			key = i
+			break
+		}
+	}
+	if key < 0 {
+		// Nothing to land on: the recording holds no key frame, so playing it
+		// from the beginning is the only honest answer.
+		return
+	}
+
+	start := key
+	for i, steps := key, 0; i >= 0 && steps < seekRewindFrames; i, steps = i-1, steps+1 {
+		if bytes.HasPrefix(payloadOf(frames[i]), psPackStart) {
+			start = i
+			break
+		}
+	}
+
+	s.frames = frames[start:]
+	s.next, s.cur = 0, nil
+	s.start = time.Duration(int64(s.frames[0].ts-base) * int64(time.Second) / 90000)
+}
