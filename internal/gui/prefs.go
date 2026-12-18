@@ -95,6 +95,22 @@ type prefsDoc struct {
 	// group in, which is what a start without a stored arrangement uses.
 	CarouselOrder []string `json:"carouselOrder,omitempty"`
 	CarouselOff   []string `json:"carouselOff,omitempty"`
+	// GB28181 is the last 打开 GB28181 流 form, so a restart reopens it with the
+	// device already filled in and 播放 re-invites without retyping. Like the
+	// language it is kept while 记住布局与外观 is off.
+	GB28181 *gbPrefs `json:"gb28181,omitempty"`
+}
+
+// gbPrefs is the stored form. The values stay strings, the way the operator
+// typed them, so an entry such as a port with a leading zero comes back intact.
+type gbPrefs struct {
+	DeviceIP   string `json:"deviceIp"`
+	DevicePort string `json:"devicePort"`
+	DeviceID   string `json:"deviceId"`
+	ChannelID  string `json:"channelId"`
+	Transport  string `json:"transport"`
+	RecvIP     string `json:"recvIp"`
+	RecvPort   string `json:"recvPort"`
 }
 
 // panelMinWidth and panelMaxWidth clamp a dragged divider, so neither panel can
@@ -147,6 +163,7 @@ func (a *App) prefs() prefsDoc {
 		doc.Active = &active
 		doc.Lang = a.langPref
 		doc.RecordDir = a.recordDir
+		doc.GB28181 = a.gbPrefsDoc()
 		doc.WindowWidth, doc.WindowHeight = a.winWidth, a.winHeight
 		doc.ManageWidth, doc.ManageHeight = a.manageW, a.manageH
 		doc.InfoWidth, doc.InfoHeight = a.infoW, a.infoH
@@ -181,6 +198,7 @@ func (a *App) prefs() prefsDoc {
 		Active:         &active,
 		Lang:           a.langPref,
 		RecordDir:      a.recordDir,
+		GB28181:        a.gbPrefsDoc(),
 		WindowWidth:    a.winWidth,
 		WindowHeight:   a.winHeight,
 		ManageWidth:    a.manageW,
@@ -191,6 +209,23 @@ func (a *App) prefs() prefsDoc {
 		CarouselHeight: a.carouselH,
 		CarouselOrder:  a.carouselOrder,
 		CarouselOff:    a.carouselOffIDs(),
+	}
+}
+
+// gbPrefsDoc snapshots the GB28181 form, or nil when no device was ever entered,
+// so a start without one keeps the document free of an empty object.
+func (a *App) gbPrefsDoc() *gbPrefs {
+	if strings.TrimSpace(a.gb.deviceIP) == "" && strings.TrimSpace(a.gb.deviceID) == "" {
+		return nil
+	}
+	return &gbPrefs{
+		DeviceIP:   a.gb.deviceIP,
+		DevicePort: a.gb.devicePort,
+		DeviceID:   a.gb.deviceID,
+		ChannelID:  a.gb.channelID,
+		Transport:  a.gb.transport,
+		RecvIP:     a.gb.recvIP,
+		RecvPort:   a.gb.recvPort,
 	}
 }
 
@@ -274,6 +309,17 @@ func (a *App) loadPrefs() {
 	// an explicit choice comes back on every start, an empty one follows the
 	// default beside the executable.
 	a.recordDir = strings.TrimSpace(p.RecordDir)
+	// The GB28181 form is where the next invitation goes, like the recording
+	// folder: it comes back on every start so 播放 needs no retyping.
+	if p.GB28181 != nil {
+		a.gb.deviceIP = p.GB28181.DeviceIP
+		a.gb.devicePort = p.GB28181.DevicePort
+		a.gb.deviceID = p.GB28181.DeviceID
+		a.gb.channelID = p.GB28181.ChannelID
+		a.gb.transport = p.GB28181.Transport
+		a.gb.recvIP = p.GB28181.RecvIP
+		a.gb.recvPort = p.GB28181.RecvPort
+	}
 	// 播放模式 comes back the way the operator left it, like the level and
 	// the seek step: it is how the player is watched, not where its panels sit.
 	if p.Bare != nil {

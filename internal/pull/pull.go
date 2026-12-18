@@ -32,12 +32,13 @@ import (
 type Protocol string
 
 const (
-	ProtoFLV    Protocol = "flv"
-	ProtoWSFLV  Protocol = "ws-flv"
-	ProtoHLS    Protocol = "hls"
-	ProtoRTMP   Protocol = "rtmp"
-	ProtoRTSP   Protocol = "rtsp"
-	ProtoWebRTC Protocol = "webrtc"
+	ProtoFLV     Protocol = "flv"
+	ProtoWSFLV   Protocol = "ws-flv"
+	ProtoHLS     Protocol = "hls"
+	ProtoRTMP    Protocol = "rtmp"
+	ProtoRTSP    Protocol = "rtsp"
+	ProtoWebRTC  Protocol = "webrtc"
+	ProtoGB28181 Protocol = "gb28181"
 )
 
 var (
@@ -116,6 +117,8 @@ func Detect(rawURL string) Protocol {
 		return ProtoRTSP
 	case "webrtc", "webrtcs":
 		return ProtoWebRTC
+	case "gb28181", "gb28181s":
+		return ProtoGB28181
 	case "ws", "wss":
 		return ProtoWSFLV
 	case "http", "https":
@@ -138,7 +141,7 @@ func Detect(rawURL string) Protocol {
 // Supported reports whether this release can play the protocol.
 func Supported(p Protocol) bool {
 	return p == ProtoFLV || p == ProtoWSFLV || p == ProtoHLS ||
-		p == ProtoRTMP || p == ProtoRTSP || p == ProtoWebRTC
+		p == ProtoRTMP || p == ProtoRTSP || p == ProtoWebRTC || p == ProtoGB28181
 }
 
 // Options tune a pull.
@@ -232,6 +235,8 @@ func Open(ctx context.Context, rawURL string, opts ...Option) (*Stream, error) {
 		return openRTSP(ctx, rawURL, o)
 	case ProtoWebRTC:
 		return openWHEP(ctx, rawURL, o)
+	case ProtoGB28181:
+		return openGB28181(ctx, rawURL, o)
 	default:
 		return nil, fmt.Errorf("pull: 无法从地址识别协议: %s", rawURL)
 	}

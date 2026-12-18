@@ -60,6 +60,8 @@ func sourceKind(addr string) string {
 		return "rtsp"
 	case pull.ProtoWebRTC:
 		return "webrtc"
+	case pull.ProtoGB28181:
+		return "gb28181"
 	default:
 		return "unknown"
 	}

@@ -18,6 +18,9 @@ import (
 // renderStaticDialogs draws the help, contact and about dialogs, plus the layout
 // save prompt and the scene manager, all of which can be opened from the menu.
 func (a *App) renderStaticDialogs(c *ui.Context) {
+	if a.gb.open {
+		a.gbStreamView(c)
+	}
 	if a.layoutSaveOpen {
 		a.layoutSaveView(c)
 	}

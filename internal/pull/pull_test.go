@@ -24,21 +24,22 @@ import (
 
 func TestDetect(t *testing.T) {
 	cases := map[string]Protocol{
-		"http://1.2.3.4:8080/live/channel.flv":     ProtoFLV,
-		"https://node/live/channel.flv?token=1":    ProtoFLV,
-		"http://node/live/channel.m3u8":            ProtoHLS,
-		"https://node/live/channel.m3u8?sign=abc":  ProtoHLS,
-		"ws://node:8080/live/channel.flv":          ProtoWSFLV,
-		"wss://node/live/channel.flv":              ProtoWSFLV,
-		"rtmp://node/live/channel":                 ProtoRTMP,
-		"rtsp://node/live/channel":                 ProtoRTSP,
-		"webrtc://node/live/channel":               ProtoWebRTC,
-		"webrtcs://node/live/channel.whep":         ProtoWebRTC,
-		"https://node/live/channel.whep?expired=1": ProtoWebRTC,
-		"http://node/live/channel.whep":            ProtoWebRTC,
-		"http://node/live/channel":                 "",
-		"not a url":                                "",
-		"":                                         "",
+		"http://1.2.3.4:8080/live/channel.flv":           ProtoFLV,
+		"https://node/live/channel.flv?token=1":          ProtoFLV,
+		"http://node/live/channel.m3u8":                  ProtoHLS,
+		"https://node/live/channel.m3u8?sign=abc":        ProtoHLS,
+		"ws://node:8080/live/channel.flv":                ProtoWSFLV,
+		"wss://node/live/channel.flv":                    ProtoWSFLV,
+		"rtmp://node/live/channel":                       ProtoRTMP,
+		"rtsp://node/live/channel":                       ProtoRTSP,
+		"webrtc://node/live/channel":                     ProtoWebRTC,
+		"webrtcs://node/live/channel.whep":               ProtoWebRTC,
+		"https://node/live/channel.whep?expired=1":       ProtoWebRTC,
+		"http://node/live/channel.whep":                  ProtoWebRTC,
+		"gb28181://192.168.1.64:5060?device=1&channel=2": ProtoGB28181,
+		"http://node/live/channel":                       "",
+		"not a url":                                      "",
+		"":                                               "",
 	}
 	for raw, want := range cases {
 		if got := Detect(raw); got != want {
@@ -48,7 +49,7 @@ func TestDetect(t *testing.T) {
 }
 
 func TestSupportedProtocols(t *testing.T) {
-	for _, p := range []Protocol{ProtoFLV, ProtoWSFLV, ProtoHLS, ProtoRTMP, ProtoRTSP, ProtoWebRTC} {
+	for _, p := range []Protocol{ProtoFLV, ProtoWSFLV, ProtoHLS, ProtoRTMP, ProtoRTSP, ProtoWebRTC, ProtoGB28181} {
 		if !Supported(p) {
 			t.Errorf("Supported(%q) = false", p)
 		}

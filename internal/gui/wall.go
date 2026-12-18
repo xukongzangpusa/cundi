@@ -56,6 +56,8 @@ func protocolLabel(p pull.Protocol) string {
 		return "RTSP"
 	case pull.ProtoWebRTC:
 		return "WebRTC"
+	case pull.ProtoGB28181:
+		return "GB28181"
 	default:
 		return ""
 	}

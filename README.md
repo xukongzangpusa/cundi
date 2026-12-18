@@ -98,6 +98,37 @@ D3D11VA → DXVA2 on Windows, VAAPI → VDPAU on Linux.
 **Not supported yet:** SRT and HLS with fMP4 (both on the Roadmap), plus
 DRM/encrypted streams.
 
+## Opening a GB28181 stream: from INVITE to picture
+
+A GB28181 camera sends nothing until a SIP dialogue has opened a media channel,
+so the player performs that invitation itself instead of asking a platform to do
+it. *Media → Open GB28181 Stream…* takes the device address, its 20-digit device
+ID, the channel to watch, the transport the device must send with, and the local
+address to receive on. The media port is bound before the offer goes out, so the
+SDP announces a port that is already listening and the device never sends to
+nobody. The INVITE offers `recvonly` media, MPEG-PS at payload type 96 and a `y=`
+SSRC, and is retransmitted until the device answers; 200 OK is ACKed and the PS
+stream arrives on the chosen port — over UDP, or over TCP when `a=setup:passive`
+has the device connect in (RFC 4571 framed). Closing the window sends BYE.
+
+![Open GB28181 Stream](docs/images/gb28181-open-en.png)
+
+- **Receive port 0** lets the system pick a free port; the SDP always announces
+  the port actually bound.
+- **The form is remembered.** The device, its IDs and the receive address come
+  back on the next start, whether or not 记住布局与外观 is on, so 播放 invites the
+  same camera again without retyping.
+- **Sessions join the library.** A played session becomes a `GB28181 <channel>`
+  row — one double click away next time, no dialog needed.
+- **The picture starts on a key frame.** The held bytes are released only after
+  SPS, PPS and an IDR frame have arrived, from the pack header that carries them,
+  so a stream joined mid-GOP does not open on P frames whose reference frame the
+  decoder never saw.
+- **Packets are reordered** by RTP sequence number with a 250 ms window (512
+  packets at most), so a path that swaps packets does not scramble the PS bytes.
+- **A loopback device** — a simulator on this machine — can only send back to
+  `127.0.0.1`, and the form insists on it.
+
 ## GB28181 captures: the file is the proof
 
 A GB28181 camera sends video only after a SIP exchange has opened a media
@@ -188,6 +219,10 @@ Either file drops straight onto a window.
 
 - **Video wall, 1–64 splits.** Every window owns its address, decoder, picture
   and reconnect loop; stopping one never touches a neighbour.
+- **GB28181 streams open live.** Fill in the device, its ID and the channel and
+  the player sends the INVITE itself, receiving RTP/PS straight into a window;
+  the form remembers the last entry and a played session joins the library. See
+  [the chapter above](#opening-a-gb28181-stream-from-invite-to-picture).
 - **GB28181 captures play as files.** A tcpdump or Wireshark capture of the
   RTP/PS a camera sends opens directly — no SIP, no platform, no re-muxing — and
   the event panel names what the capture holds and what is wrong with it. See

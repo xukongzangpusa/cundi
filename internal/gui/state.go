@@ -139,6 +139,9 @@ type App struct {
 
 	playerPage playerState
 	lib        libraryState
+	// gb is the 打开 GB28181 流 form: the device to invite and the local receive
+	// address the operator chose.
+	gb gbState
 
 	// events is the event panel's ring: newest first, capped at eventLimit.
 	events []wallEvent

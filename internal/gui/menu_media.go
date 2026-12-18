@@ -19,6 +19,7 @@ func (a *App) mediaEntries() []menuEntry {
 		entryIcon("folder", T("menu.openLocalFile"), "Ctrl+O", a.openLocalFiles),
 		entryIcon("list", T("menu.openManyFiles"), "", func() { a.openImportFiles(-1) }),
 		entryIcon("live", T("menu.openStream"), "Ctrl+I", func() { a.openImport(-1) }),
+		entryIcon("camera", T("menu.openGB28181"), "", func() { a.openGB28181Stream() }),
 		entryIcon("edit", T("menu.newStream"), "", func() { a.openSourceEditor("") }),
 		entryIcon("devlist", T("menu.manage"), "", a.openManage),
 		entryIcon("refresh", T("menu.carouselManage"), "", a.openCarousel),
