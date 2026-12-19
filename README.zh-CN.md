@@ -4,6 +4,8 @@
 
 [English](README.md) | 简体中文
 
+[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/cundi)
+
 一个 Windows 与 Linux 原生桌面多画面播放器：一个窗口最多容纳 64 路独立
 画面，每路自行拉流、自行解码，直播流与本地文件皆可。无网页视图、无登录、
 无集群——地址直接填进窗口，一切都在本机运行。

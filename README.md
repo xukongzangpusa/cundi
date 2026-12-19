@@ -4,6 +4,8 @@
 
 English | [简体中文](README.zh-CN.md)
 
+[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/cundi)
+
 A native desktop video-wall player for Windows and Linux: one window holds up
 to 64 independent pictures, each pulling and decoding its own live stream or
 local file. No web view, no login, no cluster — the address goes straight into
