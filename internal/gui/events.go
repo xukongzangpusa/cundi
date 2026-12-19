@@ -174,11 +174,8 @@ func (a *App) jumpToEvent(e wallEvent) {
 	a.selectPlayerCell(e.Cell)
 	a.flashCell = e.Cell
 	a.flashUntil = time.Now().Add(1500 * time.Millisecond)
-	// The events live in their own window now, so bring the player forward or
-	// the flash happens behind whatever is on top.
-	if a.win != nil {
-		a.win.Focus()
-	}
+	// The events live in 流信息, a peer window of the player. Clicking an entry
+	// must not raise the player over the inspector the operator is reading.
 	a.invalidate()
 }
 
