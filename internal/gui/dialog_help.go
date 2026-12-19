@@ -140,7 +140,7 @@ func (a *App) aboutView(c *ui.Context) {
 	t := c.Theme()
 	rows := [][2]string{
 		{T("about.product"), T("about.productName")},
-		{T("about.version"), T("about.taglinePrefix") + buildinfo.String()},
+		{T("about.version"), buildinfo.String()},
 		{T("about.author"), "xukongzangpusa"},
 		{T("about.email"), "459685578@qq.com"},
 	}
