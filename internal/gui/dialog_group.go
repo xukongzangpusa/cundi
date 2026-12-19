@@ -9,6 +9,7 @@ import (
 	"context"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -42,31 +43,34 @@ func (a *App) closeGroupEditor() {
 	a.invalidate()
 }
 
-func (a *App) groupEditorView(c *ui.Context) {
+func (a *App) groupEditorView() {
 	st := &a.lib
-	t := c.Theme()
+
 	title := T("library.newGroup")
 	if st.groupEditing != "" {
 		title = T("library.renameGroup")
 	} else if st.groupSaveWall {
 		title = T("library.saveViewAsGroup")
 	}
-	dialogCard(c, a.closeGroupEditor, 430, func() {
-		ui.Column(c).Children(func() {
-			dialogHeader(c, title, "", 430, a.closeGroupEditor)
-			ui.Column(c).Padding(14).Gap(10).Children(func() {
+	dialogCard(a.closeGroupEditor, 430, func() {
+		ui.Column().Children(func() {
+			dialogHeader(title, "", 430, a.closeGroupEditor)
+			ui.Column().Style(s.Padding(14), s.Gap(10)).Children(func() {
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if st.groupSaveWall {
-					ui.Text(c, T("library.saveViewHint")).
-						FontSize(12).TextColor(t.TextMuted).Wrap()
+					ui.Text(T("library.saveViewHint")).
+						Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				}
-				dialogInput(c, &st.groupName, T("library.groupName"), a.saveGroupEditor)
+				dialogInput(&st.groupName, T("library.groupName"), a.saveGroupEditor)
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if st.groupErr != "" {
-					ui.Text(c, st.groupErr).FontSize(12).TextColor(colors(c).danger)
+					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(st.groupErr).Style(s.FontSize(12), s.TextColor(colors().danger))
 				}
 			})
-			dialogFooter(c, func() {
-				dialogButton(c, T("common.cancel"), a.closeGroupEditor)
-				dialogPrimaryButton(c, T("common.save"), a.saveGroupEditor)
+			dialogFooter(func() {
+				dialogButton(T("common.cancel"), a.closeGroupEditor)
+				dialogPrimaryButton(T("common.save"), a.saveGroupEditor)
 			})
 		})
 	})

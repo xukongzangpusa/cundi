@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
@@ -235,30 +236,32 @@ func (a *App) removeImportPath(p string) {
 // importView draws one of the two halves. The sheet hugs its content, so an
 // empty file dialog is a short card instead of a fixed 500px window with a
 // hollow middle.
-func (a *App) importView(c *ui.Context) {
+func (a *App) importView() {
 	st := &a.lib
 	title, subtitle := T("import.title"), T("import.subtitle")
 	if st.importFilesOnly {
 		title, subtitle = T("import.filesTitle"), T("import.filesSubtitle")
 	}
-	dialogCard(c, a.closeImport, 520, func() {
-		ui.Column(c).FillWidth().Children(func() {
-			dialogHeader(c, title, subtitle, 520, a.closeImport)
-			ui.Column(c).FillWidth().Padding(14, 16).Gap(12).Children(func() {
+	dialogCard(a.closeImport, 520, func() {
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+			dialogHeader(title, subtitle, 520, a.closeImport)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(14, 16), s.Gap(12)).Children(func() {
 				if st.importFilesOnly {
-					a.importDropZone(c)
-					a.importFileList(c)
+					a.importDropZone()
+					a.importFileList()
 				} else {
-					a.importStreamBox(c)
-					a.importOptions(c)
+					a.importStreamBox()
+					a.importOptions()
 				}
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if st.importErr != "" {
-					ui.Text(c, st.importErr).FontSize(12).TextColor(colors(c).danger).Wrap()
+					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(st.importErr).Style(s.FontSize(12), s.TextColor(colors().danger))
 				}
 			})
-			dialogFooter(c, func() {
-				dialogButton(c, T("common.cancel"), a.closeImport)
-				dialogPrimaryButton(c, T("import.importAndPlay"), a.applyImport)
+			dialogFooter(func() {
+				dialogButton(T("common.cancel"), a.closeImport)
+				dialogPrimaryButton(T("import.importAndPlay"), a.applyImport)
 			})
 		})
 	})
@@ -267,32 +270,32 @@ func (a *App) importView(c *ui.Context) {
 // importFileList shows the chosen files as rows — a paper glyph, the name and a
 // remove button — under a running count. The list is capped in height so a batch
 // of hundreds stays a dialog, not a page.
-func (a *App) importFileList(c *ui.Context) {
+func (a *App) importFileList() {
 	st := &a.lib
-	t := c.Theme()
+
 	if len(st.importFiles) == 0 {
 		return
 	}
-	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		ui.Textf(c, T("import.selectedFiles"), len(st.importFiles)).
-			FontSize(11.5).TextColor(t.TextMuted)
-		ui.Scroll(c).FillWidth().MaxHeight(176).Children(func() {
-			ui.Column(c).FillWidth().Gap(1).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		ui.Textf(T("import.selectedFiles"), len(st.importFiles)).
+			Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
+		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(176)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for _, p := range st.importFiles {
 					p := p
-					row := ui.Row(c).FillWidth().Height(30).Padding(0, 8).Radius(6).
-						AlignItems(ui.Center).Gap(8)
+					row := ui.Row().Style(s.Width(s.Fill), s.Height(30), s.Padding(0, 8), s.Radius(6), s.Align(s.Center), s.Gap(8))
+					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 					if row.Hovered() {
-						row = row.Background(colors(c).surface2)
+						// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+						row = row.Background(colors().surface2)
 					}
 					row.Children(func() {
-						icon(c, "paper", 13, t.TextMuted)
-						ui.Text(c, filepath.Base(p)).FontSize(12).TextColor(t.Text).Grow(1).
-							SingleLine().Ellipsis("…").Tooltip(p)
-						ui.ButtonBase(c).Size(18, 18).Center().Radius(4).
-							Cursor(ui.CursorPointer).
+						icon("paper", 13, s.Palette.TextMuted)
+						ui.Text(filepath.Base(p)).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.Grow(1), s.SingleLine(true), s.Ellipsis("…")).Tooltip(p)
+						ui.ButtonBase().Style(s.Width(18), s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).
 							OnClick(func() { a.removeImportPath(p) }).Children(func() {
-							icon(c, "close", 10, t.TextMuted)
+							icon("close", 10, s.Palette.TextMuted)
 						})
 					})
 				}
@@ -303,27 +306,26 @@ func (a *App) importFileList(c *ui.Context) {
 
 // importStreamBox is the address half: a text area for one URL per line plus the
 // live validation pills.
-func (a *App) importStreamBox(c *ui.Context) {
+func (a *App) importStreamBox() {
 	st := &a.lib
-	t := c.Theme()
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, T("import.streamUrls")).FontSize(12).FontWeight(600).TextColor(t.Text)
-			ui.Text(c, T("import.urlHint")).FontSize(11).TextColor(t.TextMuted).Grow(1).
-				SingleLine().Ellipsis("…")
+
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(T("import.streamUrls")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(s.Palette.Text))
+			ui.Text(T("import.urlHint")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
 		})
-		dialogTextArea(c, &st.importText,
+		dialogTextArea(&st.importText,
 			"http(s)://…/live.flv\nws(s)://…/live.flv\nhttp(s)://…/index.m3u8", 96)
-		a.importAddressPills(c)
+		a.importAddressPills()
 	})
 }
 
 // importOptions is the group the imported rows join. Placement is gone: the
 // first row starts in the selected window, the rest only join the library, and
 // the operator starts them from the list when they are wanted.
-func (a *App) importOptions(c *ui.Context) {
+func (a *App) importOptions() {
 	st := &a.lib
-	dialogField(c, T("import.targetGroup"), func() {
+	dialogField(T("import.targetGroup"), func() {
 		options, ids := a.groupOptions()
 		selected := T("import.noGroup")
 		for i, id := range ids {
@@ -332,7 +334,8 @@ func (a *App) importOptions(c *ui.Context) {
 				break
 			}
 		}
-		if compactSelect(c, &selected, options, 180).Changed() {
+		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+		if compactSelect(&selected, options, 180).Changed() {
 			for i, name := range options {
 				if name == selected {
 					st.importGroup = ids[i]
@@ -345,29 +348,33 @@ func (a *App) importOptions(c *ui.Context) {
 
 // importDropZone is the file half's target: one wide, softly tinted panel that
 // reads as the place to drop, with the two pickers in its lower row.
-func (a *App) importDropZone(c *ui.Context) {
-	t := c.Theme()
-	p := colors(c)
-	tint := ui.RGBA(t.Accent.R, t.Accent.G, t.Accent.B, 0.07)
-	edge := ui.RGBA(t.Accent.R, t.Accent.G, t.Accent.B, 0.3)
-	zone := ui.Column(c).FillWidth().Height(148).Padding(16, 14).Radius(10).Center().Gap(8).
-		Background(tint).Border(1, edge).Children(func() {
-		icon(c, "download", 24, t.Accent)
-		ui.Text(c, T("import.dropHere")).FontSize(13).TextColor(t.Text)
-		ui.Text(c, T("import.dropHint")).FontSize(11.5).TextColor(t.TextMuted)
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Button(c, T("import.chooseFiles")).Height(26).Padding(0, 12).Radius(3).FontSize(12).
-				Cursor(ui.CursorPointer).OnClick(func() { a.pickImportFiles(false) })
-			ui.Button(c, T("import.chooseFolder")).Height(26).Padding(0, 12).Radius(3).FontSize(12).
-				Cursor(ui.CursorPointer).OnClick(func() { a.pickImportFiles(true) })
+func (a *App) importDropZone() {
+	p := colors()
+	tint := s.RGBA(s.Palette.Accent.R, s.Palette.Accent.G, s.Palette.Accent.B, 0.07)
+	edge := s.RGBA(s.Palette.Accent.R, s.Palette.Accent.G, s.Palette.Accent.B, 0.3)
+	// TODO(mygo 1.0): .Background(tint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(edge) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	zone := ui.Column().Style(s.Width(s.Fill), s.Height(148), s.Padding(16, 14), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Background(tint), s.BorderWidth(1), s.BorderColor(edge)).Children(func() {
+		icon("download", 24, s.Palette.Accent)
+		ui.Text(T("import.dropHere")).Style(s.FontSize(13), s.TextColor(s.Palette.Text))
+		ui.Text(T("import.dropHint")).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Button(T("import.chooseFiles")).Style(s.Height(26), s.Padding(0, 12), s.Radius(3), s.FontSize(12), s.Cursor(s.CursorPointer)).OnClick(func() { a.pickImportFiles(false) })
+			ui.Button(T("import.chooseFolder")).Style(s.Height(26), s.Padding(0, 12), s.Radius(3), s.FontSize(12), s.Cursor(s.CursorPointer)).OnClick(func() { a.pickImportFiles(true) })
 		})
 	})
+	// TODO(mygo 1.0): ui.DropData is gone: use .OnDataDrop(options, func(d transfer.Drop) { … })
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if drop, ok := ui.DropData(zone, fileDropOptions()); ok {
 		if paths, err := drop.Data.Files(); err == nil {
 			a.addImportPaths(paths)
 		}
 	}
+	// TODO(mygo 1.0): ui.DataDragOver is gone: use .OnDataDragOver(func(offer transfer.Offer, over bool) { … })
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if _, over := ui.DataDragOver(zone, fileDropOptions()); over {
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
 		zone.Border(2, p.ink).Background(tint)
 	}
 }
@@ -375,7 +382,7 @@ func (a *App) importDropZone(c *ui.Context) {
 // importAddressPills validates every pasted line as it is typed: supported
 // transports are green, unsupported or unreadable lines are red and counted as
 // unused, which is exactly what applyImport will do.
-func (a *App) importAddressPills(c *ui.Context) {
+func (a *App) importAddressPills() {
 	st := &a.lib
 	lines := importLines(st.importText)
 	if len(lines) == 0 {
@@ -387,25 +394,27 @@ func (a *App) importAddressPills(c *ui.Context) {
 			valid++
 		}
 	}
-	ui.Textf(c, T("import.linesSummary"), len(lines), valid).
-		FontSize(11).TextColor(c.Theme().TextMuted)
-	ui.Row(c).Wrap().Gap(5).Children(func() {
+	ui.Textf(T("import.linesSummary"), len(lines), valid).
+		Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+	ui.Row().Style(s.Wrap(true), s.Gap(5)).Children(func() {
+		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for i, line := range lines {
 			if i >= 8 {
-				ui.Textf(c, T("import.moreLines"), len(lines)-8).FontSize(11).TextColor(c.Theme().TextMuted)
+				ui.Textf(T("import.moreLines"), len(lines)-8).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				break
 			}
 			proto := pull.Detect(line)
 			if pull.Supported(proto) {
-				tag(c, protocolLabel(proto))
+				tag(protocolLabel(proto))
 				continue
 			}
 			label := T("import.unsupported")
 			if proto != "" {
 				label = protocolLabel(proto) + T("frag.unsupportedSuffix")
 			}
-			ui.Text(c, label).FontSize(11).TextColor(colors(c).danger).Padding(1, 6).
-				Border(1, colors(c).danger).Radius(4)
+			// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(label).Style(s.FontSize(11), s.TextColor(colors().danger), s.Padding(1, 6), s.BorderWidth(1), s.BorderColor(colors().danger), s.Radius(4))
 		}
 	})
 }
@@ -615,28 +624,34 @@ func (a *App) dropFiles(paths []string, cell int) {
 
 // handleWindowFiles attaches the window-wide drop target. A drop anywhere adds
 // the files to the library; a drop on a cell is handled by the cell itself.
-func (a *App) handleWindowFiles(c *ui.Context, root ui.Element) {
+func (a *App) handleWindowFiles(root ui.Element) {
 	if a.lib.lib == nil || a.lib.importOpen {
 		return
 	}
+	// TODO(mygo 1.0): ui.DropData is gone: use .OnDataDrop(options, func(d transfer.Drop) { … })
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if drop, ok := ui.DropData(root, fileDropOptions()); ok {
 		if paths, err := drop.Data.Files(); err == nil && len(paths) > 0 {
 			a.dropFiles(paths, -1)
 		}
 	}
+	// TODO(mygo 1.0): ui.DataDragOver is gone: use .OnDataDragOver(func(offer transfer.Offer, over bool) { … })
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if _, over := ui.DataDragOver(root, fileDropOptions()); over {
-		ui.Overlay(c, func() {
-			p := colors(c)
-			ui.Box(c).Fill().Background(ui.RGBA(0, 0, 0, 0.55)).Center().Children(func() {
-				ui.Column(c).Center().Gap(10).Children(func() {
+		ui.Overlay(func() {
+			p := colors()
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGBA(0, 0, 0, 0.55)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
 					// The scrim is black in every appearance, so the words on it
 					// take the stage inks: 浅色's dark text would vanish here and
 					// the cold blue-greys the player used to print read as a part
 					// from another skin under 朱漆 and 黑金.
-					icon(c, "down", 28, p.stageInk)
-					ui.Text(c, T("import.dropRelease")).FontSize(16).Bold().TextColor(p.stageInk)
-					ui.Text(c, T("import.dropExplain")).
-						FontSize(12).TextColor(p.stageMuted)
+					icon("down", 28, p.stageInk)
+					// TODO(mygo 1.0): .TextColor(p.stageInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(T("import.dropRelease")).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(p.stageInk))
+					// TODO(mygo 1.0): .TextColor(p.stageMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(T("import.dropExplain")).
+						Style(s.FontSize(12), s.TextColor(p.stageMuted))
 				})
 			})
 		})

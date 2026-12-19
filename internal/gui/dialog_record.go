@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/crash"
@@ -87,31 +88,30 @@ func (a *App) pickRecordDir() {
 //
 // recordDirView 是录像目录对话框：当前文件夹、字段旁的系统选择按钮，以及
 // 空即默认的规则说明。
-func (a *App) recordDirView(c *ui.Context) {
-	t := c.Theme()
-	dialogCard(c, a.closeRecordDirDialog, 480, func() {
-		ui.Column(c).Children(func() {
-			dialogHeader(c, T("dialog.recordDirTitle"), T("dialog.recordDirHint"), 480, a.closeRecordDirDialog)
-			ui.Column(c).Padding(14).Gap(10).Children(func() {
-				row := ui.Row(c).Gap(8).AlignItems(ui.Center)
+func (a *App) recordDirView() {
+	dialogCard(a.closeRecordDirDialog, 480, func() {
+		ui.Column().Children(func() {
+			dialogHeader(T("dialog.recordDirTitle"), T("dialog.recordDirHint"), 480, a.closeRecordDirDialog)
+			ui.Column().Style(s.Padding(14), s.Gap(10)).Children(func() {
+				row := ui.Row().Style(s.Gap(8), s.Align(s.Center))
 				row.Children(func() {
-					dialogInput(c, &a.recordDirText, T("dialog.recordDirPlaceholder"), func() {
+					dialogInput(&a.recordDirText, T("dialog.recordDirPlaceholder"), func() {
 						a.applyRecordDirDialog()
-					}).FillWidth()
-					dialogButton(c, T("dialog.chooseFolder"), func() { a.pickRecordDir() })
+					}).Style(s.Width(s.Fill))
+					dialogButton(T("dialog.chooseFolder"), func() { a.pickRecordDir() })
 				})
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if a.recordDirErr != "" {
-					ui.Text(c, a.recordDirErr).FontSize(11).TextColor(t.Danger).
-						Wrap().FillWidth()
+					ui.Text(a.recordDirErr).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.Width(s.Fill))
 				}
 			})
-			dialogFooter(c, func() {
-				dialogButton(c, T("common.apply"), func() { a.applyRecordDirDialog() })
-				dialogButton(c, T("common.resetDefault"), func() {
+			dialogFooter(func() {
+				dialogButton(T("common.apply"), func() { a.applyRecordDirDialog() })
+				dialogButton(T("common.resetDefault"), func() {
 					a.recordDirText = ""
 					a.applyRecordDirDialog()
 				})
-				dialogButton(c, T("common.cancel"), a.closeRecordDirDialog)
+				dialogButton(T("common.cancel"), a.closeRecordDirDialog)
 			})
 		})
 	})

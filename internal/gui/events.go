@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -136,10 +137,9 @@ func (a *App) cellName(i int) string {
 	return T("frag.windowPrefix") + strconv.Itoa(i+1)
 }
 
-func (a *App) eventRow(c *ui.Context, e wallEvent) {
-	t := c.Theme()
-	p := colors(c)
-	var ink ui.Color
+func (a *App) eventRow(e wallEvent) {
+	p := colors()
+	var ink style.Color
 	switch e.Level {
 	case eventError:
 		ink = p.danger
@@ -148,14 +148,15 @@ func (a *App) eventRow(c *ui.Context, e wallEvent) {
 	default:
 		ink = p.success
 	}
-	ui.Row(c).FillWidth().Padding(3, 5).Gap(6).Radius(6).AlignItems(ui.Start).
-		Cursor(ui.CursorPointer).Tooltip(e.Text).
+	ui.Row().Style(style.Width(style.Fill), style.Padding(3, 5), style.Gap(6), style.Radius(6), style.Align(style.Start), style.Cursor(style.CursorPointer)).Tooltip(e.Text).
 		OnClick(func() { a.jumpToEvent(e) }).Children(func() {
-		ui.Text(c, e.Clock).FontSize(11).TextColor(p.placeholder)
-		ui.Box(c).Size(6, 6).Radius(999).Background(ink).Padding(0)
+		// TODO(mygo 1.0): .TextColor(p.placeholder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(e.Clock).Style(style.FontSize(11), style.TextColor(p.placeholder))
+		// TODO(mygo 1.0): .Background(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(999), style.Background(ink), style.Padding(0))
 		// Grow plus MinWidth(0) is what lets the text shrink below its natural
 		// width and take a second line instead of being clipped by the panel.
-		ui.Text(c, e.Text).FontSize(12).TextColor(t.Text).Grow(1).MinWidth(0)
+		ui.Text(e.Text).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))
 	})
 }
 

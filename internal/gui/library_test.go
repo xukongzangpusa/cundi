@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/conf"
@@ -313,7 +314,7 @@ func TestLibraryRowPointerAndFullAddressTip(t *testing.T) {
 	}
 	tt.Move(row.X+row.W/2, row.Y+row.H/2)
 	tt.Frame()
-	if c := tt.Cursor(); c != ui.CursorPointer {
+	if c := tt.Cursor(); c != style.CursorPointer {
 		t.Fatalf("cursor over the row = %v, want the hand", c)
 	}
 	tt.Advance(time.Second)

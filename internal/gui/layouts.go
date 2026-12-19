@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/data"
@@ -46,22 +47,23 @@ func (a *App) closeLayoutSave() {
 	a.invalidate()
 }
 
-func (a *App) layoutSaveView(c *ui.Context) {
-	t := c.Theme()
-	dialogCard(c, a.closeLayoutSave, 420, func() {
-		ui.Column(c).Children(func() {
-			dialogHeader(c, T("layouts.save"), T("layouts.saveSub"), 420, a.closeLayoutSave)
-			ui.Column(c).Padding(14).Gap(10).Children(func() {
-				ui.Text(c, T("layouts.saveDesc")).
-					FontSize(12).TextColor(t.TextMuted).Wrap()
-				dialogInput(c, &a.layoutName, T("layouts.name"), a.saveCurrentLayout)
+func (a *App) layoutSaveView() {
+	dialogCard(a.closeLayoutSave, 420, func() {
+		ui.Column().Children(func() {
+			dialogHeader(T("layouts.save"), T("layouts.saveSub"), 420, a.closeLayoutSave)
+			ui.Column().Style(s.Padding(14), s.Gap(10)).Children(func() {
+				ui.Text(T("layouts.saveDesc")).
+					Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				dialogInput(&a.layoutName, T("layouts.name"), a.saveCurrentLayout)
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if a.layoutErr != "" {
-					ui.Text(c, a.layoutErr).FontSize(12).TextColor(colors(c).danger).Wrap()
+					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(a.layoutErr).Style(s.FontSize(12), s.TextColor(colors().danger))
 				}
 			})
-			dialogFooter(c, func() {
-				dialogButton(c, T("common.cancel"), a.closeLayoutSave)
-				dialogPrimaryButton(c, T("common.save"), a.saveCurrentLayout)
+			dialogFooter(func() {
+				dialogButton(T("common.cancel"), a.closeLayoutSave)
+				dialogPrimaryButton(T("common.save"), a.saveCurrentLayout)
 			})
 		})
 	})
@@ -107,48 +109,49 @@ func (a *App) closeLayoutManage() {
 	a.invalidate()
 }
 
-func (a *App) layoutManageView(c *ui.Context) {
-	t := c.Theme()
-	dialogCard(c, a.closeLayoutManage, 460, func() {
-		ui.Column(c).Height(dialogHeight(c, 420)).Children(func() {
-			dialogHeader(c, T("layouts.manage"), T("layouts.manageSub"), 460, a.closeLayoutManage)
-			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Padding(10, 14).Children(func() {
+func (a *App) layoutManageView() {
+	dialogCard(a.closeLayoutManage, 460, func() {
+		ui.Column().Style(s.Height(dialogHeight(420))).Children(func() {
+			dialogHeader(T("layouts.manage"), T("layouts.manageSub"), 460, a.closeLayoutManage)
+			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14)).Children(func() {
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if len(a.layouts) == 0 {
-						ui.Row(c).FillWidth().Padding(14, 12).Justify(ui.Center).Children(func() {
-							ui.Text(c, T("menu.noLayouts")).FontSize(12).TextColor(t.TextMuted)
+						ui.Row().Style(s.Width(s.Fill), s.Padding(14, 12), s.Justify(s.Center)).Children(func() {
+							ui.Text(T("menu.noLayouts")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 						})
 						return
 					}
 					for _, l := range a.layouts {
 						l := l
-						a.layoutManageRow(c, l)
+						a.layoutManageRow(l)
 					}
 				})
 			})
-			dialogFooter(c, func() {
-				dialogPrimaryButton(c, T("common.ok"), a.closeLayoutManage)
+			dialogFooter(func() {
+				dialogPrimaryButton(T("common.ok"), a.closeLayoutManage)
 			})
 		})
 	})
 }
 
-func (a *App) layoutManageRow(c *ui.Context, l data.Layout) {
-	t := c.Theme()
-	row := ui.Row(c).FillWidth().Height(26).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(2)
+func (a *App) layoutManageRow(l data.Layout) {
+	row := ui.Row().Style(s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Gap(8), s.Align(s.Center), s.Radius(2))
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	if row.Hovered() {
-		row = row.Background(t.SurfaceHover)
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		row = row.Background(s.Palette.SurfaceHover)
 	}
 	row.Children(func() {
-		ui.Text(c, l.Name).FontSize(12).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-		ui.Textf(c, T("menu.splitN"), l.Split).FontSize(10.5).TextColor(t.TextMuted)
+		ui.Text(l.Name).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+		ui.Textf(T("menu.splitN"), l.Split).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
 		// Every scene stays reachable here even when the 媒体 menu lists only the
 		// newest few, so the manager loads as well as prunes.
-		a.gmMini(c, T("common.load"), false, func() {
+		a.gmMini(T("common.load"), false, func() {
 			a.closeLayoutManage()
 			a.loadLayoutByID(l.ID)
 		})
-		a.gmMini(c, T("common.delete"), true, func() { a.askDeleteLayout(l.ID, l.Name) })
+		a.gmMini(T("common.delete"), true, func() { a.askDeleteLayout(l.ID, l.Name) })
 	})
 }
 

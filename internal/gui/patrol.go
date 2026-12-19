@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/xukongzangpusa/cundi/internal/conf"
 )
@@ -69,7 +70,8 @@ func (a *App) patrolSeconds() int {
 // tickPatrol advances the countdown and switches to the next group when it
 // reaches zero. The countdown is shown in the toolbar while rotation is on.
 // 播放模式 is a film filling the window, so rotation holds there too.
-func (a *App) tickPatrol(c *ui.Context) {
+func (a *App) tickPatrol() {
+	c := ui.Current()
 	if !a.patrol || a.focusCell >= 0 || a.gridFullScreen || a.bareMode {
 		return
 	}
@@ -89,6 +91,7 @@ func (a *App) tickPatrol(c *ui.Context) {
 		}
 		a.invalidate()
 	}
+	// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 	c.After(time.Until(a.patrolAt))
 }
 
@@ -283,10 +286,12 @@ func (a *App) rememberCarouselBounds() {
 
 // carouselWindowView paints 轮播管理: the interval strip and start switch on top,
 // then the groups in rotation order with their 参与 ticks and 上移/下移 controls.
-func (a *App) carouselWindowView(c *ui.Context) {
+func (a *App) carouselWindowView() {
+	c := ui.Current()
 	c.SetTheme(themeFor(a.effectiveMode()))
 	c.SetZoom(a.zoomFactor())
 	c.SetMenuPresentation(ui.PopoverMenus)
+	// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
 	c.OnShortcut(0, ui.KeyEscape, func() {
 		// The custom-interval dialog is the top layer when it is up.
 		if a.carouselIntervalOpen {
@@ -295,38 +300,39 @@ func (a *App) carouselWindowView(c *ui.Context) {
 		}
 		a.closeCarousel()
 	})
-	t := c.Theme()
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
-		a.peerTitleBand(c, "refresh", T("carousel.title"), T("carousel.subtitle"), a.closeCarousel)
-		ui.Column(c).Grow(1).FillWidth().Padding(12, 14).Gap(8).Children(func() {
-			ui.Row(c).FillWidth().Height(26).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, T("menu.carouselInterval")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-				ui.Spacer(c)
-				dialogButton(c, a.patrolLabel(), a.togglePatrol)
+
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+		a.peerTitleBand("refresh", T("carousel.title"), T("carousel.subtitle"), a.closeCarousel)
+		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Padding(12, 14), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(26), s.Align(s.Center)).Children(func() {
+				ui.Text(T("menu.carouselInterval")).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				ui.Spacer()
+				dialogButton(a.patrolLabel(), a.togglePatrol)
 			})
 			// The presets and 自定义 sit on their own row: beside the switch they
 			// would squeeze the label to one character per line in a narrow window.
-			ui.Row(c).FillWidth().Height(24).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(24), s.Gap(6), s.Align(s.Center)).Children(func() {
 				for _, sec := range patrolIntervals {
-					a.carouselIntervalChip(c, sec)
+					a.carouselIntervalChip(sec)
 				}
-				a.carouselCustomChip(c)
-				ui.Spacer(c)
+				a.carouselCustomChip()
+				ui.Spacer()
 			})
-			ui.Text(c, T("carousel.hint")).FontSize(11).TextColor(t.TextMuted).SingleLine()
-			ui.Box(c).Grow(1).FillWidth().Border(1, t.Border).Radius(2).
-				Background(t.Background).Clip().Children(func() {
-				ui.Scroll(c).Fill().FillWidth().Children(func() {
-					ui.Column(c).Padding(2, 2).Children(func() {
+			ui.Text(T("carousel.hint")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(2), s.Background(s.Palette.
+				Background), s.Overflow(s.Clip)).Children(func() {
+				ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					ui.Column().Style(s.Padding(2, 2)).Children(func() {
 						list := a.carouselList()
+						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						if len(list) == 0 {
-							ui.Row(c).FillWidth().Padding(18, 10).Justify(ui.Center).Children(func() {
-								ui.Text(c, T("carousel.empty")).FontSize(11.5).TextColor(t.TextMuted)
+							ui.Row().Style(s.Width(s.Fill), s.Padding(18, 10), s.Justify(s.Center)).Children(func() {
+								ui.Text(T("carousel.empty")).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 							})
 							return
 						}
 						for i, id := range list {
-							a.carouselRow(c, id, i, len(list))
+							a.carouselRow(id, i, len(list))
 						}
 					})
 				})
@@ -334,36 +340,36 @@ func (a *App) carouselWindowView(c *ui.Context) {
 		})
 	})
 	if a.carouselIntervalOpen {
-		a.carouselIntervalView(c)
+		a.carouselIntervalView()
 	}
 }
 
 // carouselIntervalChip is one interval choice; the active one wears the accent
 // the way the menu's tick does.
-func (a *App) carouselIntervalChip(c *ui.Context, sec int) {
-	t := c.Theme()
+func (a *App) carouselIntervalChip(sec int) {
 	active := a.patrolSeconds() == sec
-	e := ui.ButtonBase(c).Height(22).Padding(0, 8).Radius(6).Center().
-		Cursor(ui.CursorPointer).OnClick(func() { a.setPatrolInterval(sec) })
+	e := ui.ButtonBase().Style(s.Height(22), s.Padding(0, 8), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).OnClick(func() { a.setPatrolInterval(sec) })
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	if active {
-		e = e.Background(colors(c).wash)
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		e = e.Background(colors().wash)
 	} else if e.Hovered() {
-		e = e.Background(t.SurfaceHover)
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		e = e.Background(s.Palette.SurfaceHover)
 	}
-	ink := t.TextMuted
+	ink := s.Palette.TextMuted
 	if active {
-		ink = t.Accent
+		ink = s.Palette.Accent
 	}
 	e.Children(func() {
-		ui.Text(c, strconv.Itoa(sec)+T("frag.seconds")).FontSize(11).TextColor(ink)
+		ui.Text(strconv.Itoa(sec)+T("frag.seconds")).Style(s.FontSize(11), s.TextColor(ink))
 	})
 }
 
 // carouselCustomChip opens the custom-interval dialog. When the stored pause is
 // not one of the presets it carries the value itself, so the active choice is
 // always visible.
-func (a *App) carouselCustomChip(c *ui.Context) {
-	t := c.Theme()
+func (a *App) carouselCustomChip() {
 	active := true
 	for _, sec := range patrolIntervals {
 		if a.patrolSeconds() == sec {
@@ -371,20 +377,22 @@ func (a *App) carouselCustomChip(c *ui.Context) {
 			break
 		}
 	}
-	e := ui.ButtonBase(c).Height(22).Padding(0, 8).Radius(6).Center().
-		Cursor(ui.CursorPointer).OnClick(a.openCarouselInterval)
+	e := ui.ButtonBase().Style(s.Height(22), s.Padding(0, 8), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).OnClick(a.openCarouselInterval)
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	if active {
-		e = e.Background(colors(c).wash)
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		e = e.Background(colors().wash)
 	} else if e.Hovered() {
-		e = e.Background(t.SurfaceHover)
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		e = e.Background(s.Palette.SurfaceHover)
 	}
-	ink := t.TextMuted
+	ink := s.Palette.TextMuted
 	label := T("menu.custom")
 	if active {
-		ink = t.Accent
+		ink = s.Palette.Accent
 		label = strconv.Itoa(a.patrolSeconds()) + T("frag.seconds")
 	}
-	e.Children(func() { ui.Text(c, label).FontSize(11).TextColor(ink) })
+	e.Children(func() { ui.Text(label).Style(s.FontSize(11), s.TextColor(ink)) })
 }
 
 // openCarouselInterval asks for a rotation pause outside the presets.
@@ -414,8 +422,7 @@ func (a *App) saveCarouselInterval() {
 
 // carouselIntervalView is the custom pause dialog, painted inside 轮播管理 so it
 // covers that window instead of the player beneath it.
-func (a *App) carouselIntervalView(c *ui.Context) {
-	t := c.Theme()
+func (a *App) carouselIntervalView() {
 	bump := func(delta int) {
 		n, err := strconv.Atoi(strings.TrimSpace(a.carouselIntervalInput))
 		if err != nil {
@@ -432,70 +439,80 @@ func (a *App) carouselIntervalView(c *ui.Context) {
 		a.carouselIntervalErr = ""
 		a.invalidate()
 	}
-	dialogCard(c, a.closeCarouselInterval, 300, func() {
-		ui.Column(c).Children(func() {
-			dialogHeader(c, T("menu.carouselInterval"), T("carousel.intervalHint"), 300, a.closeCarouselInterval)
-			ui.Column(c).Padding(18, 16).Gap(10).Children(func() {
-				ui.Row(c).Justify(ui.Center).AlignItems(ui.Center).Gap(6).Children(func() {
+	dialogCard(a.closeCarouselInterval, 300, func() {
+		ui.Column().Children(func() {
+			dialogHeader(T("menu.carouselInterval"), T("carousel.intervalHint"), 300, a.closeCarouselInterval)
+			ui.Column().Style(s.Padding(18, 16), s.Gap(10)).Children(func() {
+				ui.Row().Style(s.Justify(s.Center), s.Align(s.Center), s.Gap(6)).Children(func() {
 					nudge := func(label, tip string, delta int) {
-						btn := ui.ButtonBase(c).Size(24, 24).Center().Radius(6).
-							Cursor(ui.CursorPointer).Tooltip(tip)
+						btn := ui.ButtonBase().Style(s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)).Tooltip(tip)
+						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 						if btn.Hovered() {
-							btn = btn.Background(t.SurfaceHover)
+							// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+							btn = btn.Background(s.Palette.SurfaceHover)
 						}
 						btn.OnClick(func() { bump(delta) }).Children(func() {
-							ui.Text(c, label).FontSize(12).TextColor(t.TextMuted)
+							ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 						})
 					}
 					nudge("−", T("menu.decreaseSecond"), -1)
-					field := ui.Box(c).Width(76).Height(26).Center().Radius(3).
-						Background(t.Background)
+					field := ui.Box().Style(s.Width(76), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.Radius(3), s.Background(s.Palette.
+						Background))
 					field.Children(func() {
-						input := ui.TextInputBase(c, &a.carouselIntervalInput).FillWidth().
-							Height(20).TextAlign(ui.Center).FontSize(12).
-							OnSubmit(a.saveCarouselInterval)
+						// TODO(mygo 1.0): ui.TextInputBase takes a signal in 1.0, not a pointer: keep a.carouselIntervalInput in a *ui.Signal and pass it
+						input := ui.TextInputBase(&a.carouselIntervalInput).
+							OnSubmit(a.saveCarouselInterval).Style(s.Width(s.Fill), s.Height(20), s.TextAlign(s.Center), s.FontSize(12))
+
 						if input.Focused() {
-							field.Border(1, t.Accent)
+							// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+							field.Border(1, s.Palette.Accent)
 						} else {
-							field.Border(1, t.Border)
+							// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+							field.Border(1, s.Palette.Border)
 						}
 					})
 					nudge("+", T("menu.increaseSecond"), 1)
-					ui.Text(c, T("common.secondsUnit")).FontSize(11).TextColor(t.TextMuted)
+					ui.Text(T("common.secondsUnit")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				})
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if a.carouselIntervalErr != "" {
-					ui.Text(c, a.carouselIntervalErr).FontSize(11).TextColor(colors(c).danger).Wrap()
+					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(a.carouselIntervalErr).Style(s.FontSize(11), s.TextColor(colors().danger))
 				} else {
-					ui.Text(c, T("carousel.intervalRange")).FontSize(11).TextColor(t.TextMuted)
+					ui.Text(T("carousel.intervalRange")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				}
 			})
-			dialogFooter(c, func() {
-				dialogButton(c, T("common.cancel"), a.closeCarouselInterval)
-				dialogPrimaryButton(c, T("common.apply"), a.saveCarouselInterval)
+			dialogFooter(func() {
+				dialogButton(T("common.cancel"), a.closeCarouselInterval)
+				dialogPrimaryButton(T("common.apply"), a.saveCarouselInterval)
 			})
 		})
 	})
 }
 
-func (a *App) carouselRow(c *ui.Context, id string, index, total int) {
-	t := c.Theme()
+func (a *App) carouselRow(id string, index, total int) {
 	g := a.groupByID(id)
 	if g == nil {
 		return
 	}
-	row := ui.Row(c).FillWidth().Height(28).Padding(0, 8).Gap(8).AlignItems(ui.Center)
+	row := ui.Row().Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Gap(8), s.Align(s.Center))
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	if row.Hovered() {
-		row = row.Background(t.SurfaceHover)
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		row = row.Background(s.Palette.SurfaceHover)
 	}
 	row.Children(func() {
 		on := !a.carouselOff[id]
-		if ui.Checkbox(c, &on, "").Cursor(ui.CursorPointer).Changed() {
+		// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
+		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+		if ui.Checkbox(&on, "").Style(s.Cursor(s.CursorPointer)).Changed() {
 			a.setCarouselIncluded(id, on)
 		}
-		ui.Textf(c, "%d", index+1).FontSize(10.5).TextColor(t.TextMuted).Width(16)
-		ui.Text(c, groupName(*g)).FontSize(12).TextColor(t.Text).Grow(1).SingleLine().Ellipsis("…")
-		ui.Textf(c, "%d", a.lib.counts[id]).FontSize(10.5).TextColor(t.TextMuted)
-		a.gmIcon(c, "up", T("carousel.moveUp"), false, index == 0, func() { a.moveCarouselGroup(id, -1) })
-		a.gmIcon(c, "down", T("carousel.moveDown"), false, index == total-1, func() { a.moveCarouselGroup(id, 1) })
+		ui.Textf("%d", index+1).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.Width(16))
+		ui.Text(groupName(*g)).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
+		ui.Textf("%d", a.lib.counts[id]).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
+		a.gmIcon("up", T("carousel.moveUp"), false, index == 0, func() { a.moveCarouselGroup(id, -1) })
+		a.gmIcon("down", T("carousel.moveDown"), false, index == total-1, func() { a.moveCarouselGroup(id, 1) })
 	})
 }

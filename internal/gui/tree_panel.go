@@ -91,7 +91,8 @@ func (a *App) treePanelWidth(width int) float32 {
 // tickTreeAnim moves the slide one frame: the window width eases toward its
 // target and the panel takes exactly the pixels it grew by, so the pictures
 // never change size. It asks for frames until the slide lands.
-func (a *App) tickTreeAnim(c *ui.Context) {
+func (a *App) tickTreeAnim() {
+	c := ui.Current()
 	if !a.treeAnimOn {
 		return
 	}
@@ -119,6 +120,7 @@ func (a *App) tickTreeAnim(c *ui.Context) {
 		a.savePrefs()
 		return
 	}
+	// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 	c.After(16 * time.Millisecond)
 	a.invalidate()
 }

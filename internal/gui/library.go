@@ -380,12 +380,14 @@ func (a *App) noteLibrarySearch() {
 	a.invalidate()
 }
 
-func (a *App) flushLibrarySearch(c *ui.Context) {
+func (a *App) flushLibrarySearch() {
+	c := ui.Current()
 	st := &a.lib
 	if st.searchAt.IsZero() {
 		return
 	}
 	if d := time.Until(st.searchAt); d > 0 {
+		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 		c.After(d)
 		return
 	}

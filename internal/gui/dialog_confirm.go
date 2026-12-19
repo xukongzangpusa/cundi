@@ -8,6 +8,7 @@ package gui
 import (
 	"context"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/data"
@@ -61,15 +62,15 @@ func (a *App) askDeleteGroupAt(id string, onPeer bool) {
 
 // renderConfirm draws the confirmation in the main window; the manager draws its
 // own with confirmView so the dialog covers the window that asked for it.
-func (a *App) renderConfirm(c *ui.Context) {
-	a.confirmView(c, false)
+func (a *App) renderConfirm() {
+	a.confirmView(false)
 }
 
-func (a *App) renderConfirmInManage(c *ui.Context) {
-	a.confirmView(c, true)
+func (a *App) renderConfirmInManage() {
+	a.confirmView(true)
 }
 
-func (a *App) confirmView(c *ui.Context, onPeer bool) {
+func (a *App) confirmView(onPeer bool) {
 	st := &a.lib
 	if !st.confirmOpen || st.confirmOnPeer != onPeer {
 		return
@@ -83,20 +84,21 @@ func (a *App) confirmView(c *ui.Context, onPeer bool) {
 		title = T("confirm.deleteLayout")
 		msg = T("frag.lq") + st.confirmName + T("confirm.deleteLayoutBody")
 	}
-	p := colors(c)
+	p := colors()
 	closeConfirm := a.closeConfirm
-	dialogCard(c, closeConfirm, 400, func() {
-		ui.Column(c).Children(func() {
-			dialogHeader(c, title, "", 400, closeConfirm)
-			ui.Row(c).Padding(16).Gap(12).AlignItems(ui.Start).Children(func() {
-				ui.Box(c).Size(36, 36).Radius(999).Background(p.dangerBg).Center().Children(func() {
-					icon(c, "trash", 16, p.danger)
+	dialogCard(closeConfirm, 400, func() {
+		ui.Column().Children(func() {
+			dialogHeader(title, "", 400, closeConfirm)
+			ui.Row().Style(s.Padding(16), s.Gap(12), s.Align(s.Start)).Children(func() {
+				// TODO(mygo 1.0): .Background(p.dangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Box().Style(s.Width(36), s.Height(36), s.Radius(999), s.Background(p.dangerBg), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					icon("trash", 16, p.danger)
 				})
-				ui.Text(c, msg).FontSize(12).TextColor(c.Theme().Text).Grow(1).Wrap()
+				ui.Text(msg).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.Grow(1))
 			})
-			dialogFooter(c, func() {
-				dialogButton(c, T("common.cancel"), closeConfirm)
-				dangerButton(c, T("common.delete"), a.confirmDelete)
+			dialogFooter(func() {
+				dialogButton(T("common.cancel"), closeConfirm)
+				dangerButton(T("common.delete"), a.confirmDelete)
 			})
 		})
 	})

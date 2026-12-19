@@ -8,6 +8,7 @@ package gui
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,32 +37,34 @@ func (a *App) applyScaleDialog() {
 
 // scaleView is the 自定义 dialog: one slider from 80% to 200%, the current
 // percentage and a reset to 适中. The value takes effect on 应用.
-func (a *App) scaleView(c *ui.Context) {
-	t := c.Theme()
-	dialogCard(c, a.closeScaleDialog, 460, func() {
-		ui.Column(c).Children(func() {
-			dialogHeader(c, T("dlg.customScale"), T("dlg.customScaleHint"), 460, a.closeScaleDialog)
-			ui.Column(c).Padding(14).Gap(10).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, T("dlg.scaleFactor")).FontSize(12).TextColor(t.TextMuted).Grow(1)
-					ui.Textf(c, "%d%%", int(a.scaleCustom+0.5)).FontSize(12).TextColor(t.Text).Bold()
+func (a *App) scaleView() {
+	dialogCard(a.closeScaleDialog, 460, func() {
+		ui.Column().Children(func() {
+			dialogHeader(T("dlg.customScale"), T("dlg.customScaleHint"), 460, a.closeScaleDialog)
+			ui.Column().Style(s.Padding(14), s.Gap(10)).Children(func() {
+				ui.Row().Style(s.Align(s.Center)).Children(func() {
+					ui.Text(T("dlg.scaleFactor")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1))
+					ui.Textf("%d%%", int(a.scaleCustom+0.5)).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.FontWeight(s.Bold))
 				})
 				v := float64(a.scaleCustom)
-				if ui.Slider(c, &v, 80, 200).FillWidth().Changed() {
+				// TODO(mygo 1.0): ui.Slider takes a signal in 1.0, not a pointer: keep v in a *ui.Signal and pass it
+				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+				if ui.Slider(&v, 80, 200).Style(s.Width(s.Fill)).Changed() {
 					a.scaleCustom = float32(math.Round(v))
 					a.invalidate()
 				}
-				ui.Text(c, T("dlg.scaleRange")).
-					FontSize(11).TextColor(t.TextMuted).Wrap()
+				ui.Text(T("dlg.scaleRange")).
+					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 			})
-			dialogFooter(c, func() {
-				dialogButton(c, T("common.resetDefault"), func() {
+			dialogFooter(func() {
+				dialogButton(T("common.resetDefault"), func() {
 					a.scaleCustom = 115
 					a.invalidate()
 				})
-				ui.Spacer(c)
-				dialogButton(c, T("common.cancel"), a.closeScaleDialog)
-				dialogPrimaryButton(c, T("common.apply"), a.applyScaleDialog)
+				ui.Spacer()
+				dialogButton(T("common.cancel"), a.closeScaleDialog)
+				dialogPrimaryButton(T("common.apply"), a.applyScaleDialog)
 			})
 		})
 	})

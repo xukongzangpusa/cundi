@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,14 +20,15 @@ import (
 // One small disc at the bottom right keeps the escape hatch visible for a
 // mouse-only operator without covering the picture or sitting under the
 // window's own close button.
-func (a *App) gridFullScreenView(c *ui.Context) {
-	ui.Column(c).Fill().Background(a.stageFill()).Children(func() {
+func (a *App) gridFullScreenView() {
+	// TODO(mygo 1.0): .Background(a.stageFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(a.stageFill())).Children(func() {
 		// Full screen carries no transport, so the outline has nothing to ride
 		// and stays clear instead of freezing at the wall's last opacity.
 		a.chromeAlpha = 0
-		a.playerGrid(c)
-		ui.Box(c).Absolute().Right(12).Bottom(10).Children(func() {
-			a.overlayButton(c, "shrink", T("win.exitFullScreenKey"), a.toggleGridFullScreen)
+		a.playerGrid()
+		ui.Box().Style(s.Position(s.Absolute), s.Right(12), s.Bottom(10)).Children(func() {
+			a.overlayButton("shrink", T("win.exitFullScreenKey"), a.toggleGridFullScreen)
 		})
 	})
 }
@@ -36,10 +38,13 @@ func (a *App) gridFullScreenView(c *ui.Context) {
 // also drags the window — and the transport over its foot. The menu, the toolbar
 // and the panels are gone; the row and the bar ride in on entering the mode or on
 // a pointer move, and fade together when the pointer rests or leaves.
-func (a *App) bareView(c *ui.Context) {
-	root := ui.Column(c).Fill().Background(a.stageFill())
+func (a *App) bareView() {
+	c := ui.Current()
+	// TODO(mygo 1.0): .Background(a.stageFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(a.stageFill()))
 	root.Children(func() {
 		rb := root.Bounds()
+		// TODO(mygo 1.0): PointerPosition is gone: .OnPointerMove(func(x, y float32) { … }), or X and Y of .OnPointer's ui.PointerEvent
 		x, y, over := root.PointerPosition()
 		now := c.Now()
 		if over {
@@ -53,16 +58,18 @@ func (a *App) bareView(c *ui.Context) {
 		}
 		moved := over && now.Sub(a.wallPointerAt) < wallIdle
 		if moved {
+			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 			c.After(wallIdle - now.Sub(a.wallPointerAt))
 		}
 		entry := !a.bareChromeAt.IsZero() && now.Sub(a.bareChromeAt) < wallIdle
 		if entry {
+			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 			c.After(wallIdle - now.Sub(a.bareChromeAt))
 		}
 		// The bands only wake the layers; they pass the pointer through so a
 		// dense wall keeps its cells clickable under them.
-		top := ui.Box(c).Absolute().Left(0).Right(0).Top(0).Height(26).PassThrough()
-		bottom := ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(80).PassThrough()
+		top := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(26)).PassThrough(true)
+		bottom := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(80)).PassThrough(true)
 		target := a.transportTarget()
 		paused := false
 		if target >= 0 {
@@ -71,42 +78,46 @@ func (a *App) bareView(c *ui.Context) {
 			}
 		}
 		near := entry || moved || (over && (y < 26 || y > rb.H-80)) ||
-			a.transportKeyHold(c)
-		alpha := a.chromeOpacity(near, paused, c)
+			a.transportKeyHold()
+		alpha := a.chromeOpacity(near, paused)
 		// The picked window's outline rides this same opacity, so entering
 		// 播放模式 names the selected picture along with the row and the bar.
 		a.chromeAlpha = alpha
-		a.playerGrid(c)
+		a.playerGrid()
 		top.Children(func() {
 			if alpha <= 0.01 {
 				return
 			}
-			t := c.Theme()
+
+			// TODO(mygo 1.0): c.TitleBar() returns a ui.Reader[ui.TitleBar] in 1.0: read it with Get in a binding to follow it
 			bar := c.TitleBar()
-			ui.Row(c).Height(26).FillWidth().AlignItems(ui.Center).
-				Padding(0, bar.Right+8, 0, bar.Left+10).
-				Opacity(alpha).Background(a.titleFill(c)).DragWindow().Children(func() {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, mark).Size(10.5, 15.5).TextColor(t.Text).Opacity(0.9)
-					ui.Text(c, "CundiPlayer").FontSize(11.5).FontWeight(600).TextColor(t.Text)
+			// TODO(mygo 1.0): .Padding(bar.Right + 8) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Opacity(alpha) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(a.titleFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Height(26), s.Width(s.Fill), s.Align(s.Center), s.Padding(0, bar.Right+8, 0, bar.Left+10), s.Opacity(alpha), s.Background(a.titleFill())).DragWindow().Children(func() {
+				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+					ui.Icon(mark).Style(s.Width(10.5), s.Height(15.5), s.TextColor(s.Palette.Text), s.Opacity(0.9))
+					ui.Text("CundiPlayer").Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(s.Palette.Text))
 					// The way back to the wall rides right beside the name, where
 					// a player puts it.
-					back := ui.ButtonBase(c).Size(20, 18).Center().Radius(4).
-						Label(T("common.back")).Cursor(ui.CursorPointer)
+					back := ui.ButtonBase().Style(s.Width(20), s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(T("common.back"))
+					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 					if back.Hovered() {
-						back = back.Background(t.SurfaceHover)
+						// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+						back = back.Background(s.Palette.SurfaceHover)
 					}
 					back = back.OnClick(a.toggleBareMode).Children(func() {
-						icon(c, "return", 14, t.TextMuted)
+						icon("return", 14, s.Palette.TextMuted)
 					})
-					tipChip(c, back, T("common.backEsc"))
+					tipChip(back, T("common.backEsc"))
 				})
 				// The row states the picture the way the focus layer does: one dot
 				// of the state's own ink, the plain state word and the source name,
 				// so 播放模式 names what it plays instead of only the product.
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if target >= 0 {
 					cell := &a.playerPage.cells[target]
-					p := colors(c)
+					p := colors()
 					status, ink := T("state.notPlaying"), p.stageMuted
 					switch cell.state {
 					case cellPlaying:
@@ -121,40 +132,44 @@ func (a *App) bareView(c *ui.Context) {
 					case cellError:
 						status, ink = T("state.playFailed"), p.stageDanger
 					}
-					ui.Row(c).Gap(6).AlignItems(ui.Center).IgnoreInput(true).Children(func() {
-						dot(c, ink, 6)
-						ui.Text(c, status).FontSize(11).TextColor(p.stageInk).SingleLine()
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).IgnoreInput(true).Children(func() {
+						dot(ink, 6)
+						// TODO(mygo 1.0): .TextColor(p.stageInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(status).Style(s.FontSize(11), s.TextColor(p.stageInk), s.SingleLine(true))
 					})
 					if cell.sourceName != "" {
-						ui.Row(c).Padding(0, 0, 0, 6).Children(func() {
-							ui.Text(c, cell.sourceName).FontSize(11).TextColor(p.stageMuted).
-								MaxWidth(240).SingleLine().Ellipsis("…")
+						ui.Row().Style(s.Padding(0, 0, 0, 6)).Children(func() {
+							// TODO(mygo 1.0): .TextColor(p.stageMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text(cell.sourceName).Style(s.FontSize(11), s.TextColor(p.stageMuted), s.MaxWidth(240), s.SingleLine(true), s.Ellipsis("…"))
 						})
 					}
 				}
-				ui.Spacer(c).DragWindow()
+				ui.Spacer().DragWindow()
 			})
 			// The row carries the window's own buttons, as the frame does, and
 			// its empty space starts a window move.
-			a.windowButtons(c)
+			a.windowButtons()
 		})
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if target >= 0 {
 			bottom.Children(func() {
 				if alpha <= 0.01 {
 					return
 				}
+				// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 				w, _ := c.Size()
 				// A dense wall docks the transport along the foot instead of
 				// floating it over the pictures. It keeps the same wink: the
 				// bar rides in with the title row and fades on the same timer.
 				if a.transportInToolbar() {
-					ui.Column(c).Fill().Justify(ui.End).Children(func() {
-						ui.Box(c).FillWidth().Height(34).Background(a.titleFill(c)).
-							Opacity(alpha).Children(func() { a.toolbarTransport(c) })
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End)).Children(func() {
+						// TODO(mygo 1.0): .Background(a.titleFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Opacity(alpha) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Box().Style(s.Width(s.Fill), s.Height(34), s.Background(a.titleFill()), s.Opacity(alpha)).Children(func() { a.toolbarTransport() })
 					})
 					return
 				}
-				a.floatingTransport(c, target, alpha, w)
+				a.floatingTransport(target, alpha, w)
 			})
 		}
 	})
@@ -167,14 +182,15 @@ func (a *App) bareView(c *ui.Context) {
 // keeps the layer up while a picture is stopped or held on a frame, where the
 // controls are the only thing to act on. It reads the context's clock, the same
 // one that schedules the frames it asks for.
-func (a *App) chromeOpacity(near, hold bool, c *ui.Context) float32 {
-	return a.chromeOpacityAfter(near, hold, 1500*time.Millisecond, c)
+func (a *App) chromeOpacity(near, hold bool) float32 {
+	return a.chromeOpacityAfter(near, hold, 1500*time.Millisecond)
 }
 
 // chromeOpacityAfter is chromeOpacity with the post-pointer grace period named:
 // the wall uses zero so the transport starts fading as soon as the pointer
 // leaves the file window, while the focus and 播放模式 layers keep the pause.
-func (a *App) chromeOpacityAfter(near, hold bool, linger time.Duration, c *ui.Context) float32 {
+func (a *App) chromeOpacityAfter(near, hold bool, linger time.Duration) float32 {
+	c := ui.Current()
 	now := c.Now()
 	if near {
 		a.transportShown = true
@@ -187,9 +203,11 @@ func (a *App) chromeOpacityAfter(near, hold bool, linger time.Duration, c *ui.Co
 	if a.transportShown && now.Before(a.transportHideAt) {
 		// The fade must start on time even when nothing else is drawing — a
 		// still picture would otherwise leave the layer up forever.
+		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 		c.After(a.transportHideAt.Sub(now))
 	}
 	if a.transportFade.step(now, target) {
+		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 		c.After(16 * time.Millisecond)
 	}
 	return a.transportFade.alpha
@@ -210,7 +228,8 @@ func (a *App) revealChrome(d time.Duration) {
 // arrows bring the transport up, then it fades just as it does after the pointer
 // leaves. Every chrome layer shares the timestamp, so the wall, the focus layer
 // and 播放模式 all answer the same keys the same way.
-func (a *App) transportKeyHold(c *ui.Context) bool {
+func (a *App) transportKeyHold() bool {
+	c := ui.Current()
 	if a.chromeShownAt.IsZero() {
 		return false
 	}
@@ -219,6 +238,7 @@ func (a *App) transportKeyHold(c *ui.Context) bool {
 		return false
 	}
 	// Wake once more when the period is up, so the bar fades with no other frame.
+	// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 	c.After(left)
 	return true
 }
@@ -236,7 +256,7 @@ func (a *App) revealTransport() {
 // width of the layer it floats in, taken once by the caller: measuring again
 // inside the capsule's own box would shrink it a second time and strip the
 // level and the step keys off the dock.
-func (a *App) floatingTransport(c *ui.Context, i int, alpha float32, avail float32) {
+func (a *App) floatingTransport(i int, alpha float32, avail float32) {
 	width := float32(660)
 	if avail > 0 {
 		width = avail * 0.60
@@ -251,17 +271,16 @@ func (a *App) floatingTransport(c *ui.Context, i int, alpha float32, avail float
 		}
 	}
 	a.transportWidth = width
-	ui.Column(c).Fill().Justify(ui.End).AlignItems(ui.Center).
-		Padding(0, 28, 18, 28).Children(func() {
-		ui.Box(c).Width(width).Opacity(alpha).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Padding(0, 28, 18, 28)).Children(func() {
+		ui.Box().Style(s.Width(width), s.Opacity(alpha)).Children(func() {
 			cell := &a.playerPage.cells[i]
 			switch {
 			case cell.local && cell.video != nil && cell.stream != nil:
-				a.localTransport(c, i)
+				a.localTransport(i)
 			case !cell.local && cell.video != nil && cell.state == cellPlaying:
-				a.liveTransport(c, i)
+				a.liveTransport(i)
 			default:
-				a.idleTransport(c, i)
+				a.idleTransport(i)
 			}
 		})
 	})
@@ -271,16 +290,20 @@ func (a *App) floatingTransport(c *ui.Context, i int, alpha float32, avail float
 // picture: a dark translucent disc with an icon, not a labelled pill, so the
 // picture stays the subject of the window. The hairline keeps the disc readable
 // where the film behind it is already black.
-func (a *App) overlayButton(c *ui.Context, name, tip string, fn func()) {
-	t := c.Theme()
-	bg := t.Background
-	btn := ui.ButtonBase(c).Size(28, 28).Center().Radius(999).
-		Cursor(ui.CursorPointer).Tooltip(tip).Border(1, t.Text.Alpha(0.18)).
-		Background(bg.Alpha(0.55))
+func (a *App) overlayButton(name, tip string, fn func()) {
+	bg := s.Palette.Background
+	// TODO(mygo 1.0): .Border(s.Palette.Text.Alpha(0.18)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Background(bg.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	btn := ui.ButtonBase().Style(s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center), s.Radius(999), s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(s.Palette.
+		Text.Alpha(0.18)), s.Background(bg.Alpha(0.55))).Tooltip(tip)
+
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	if btn.Hovered() {
-		btn = btn.Background(bg.Alpha(0.82)).Border(1, t.Text.Alpha(0.32))
+		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		btn = btn.Background(bg.Alpha(0.82)).Border(1, s.Palette.Text.Alpha(0.32))
 	}
-	btn.OnClick(fn).Children(func() { icon(c, name, 15, colors(c).stageInk) })
+	btn.OnClick(fn).Children(func() { icon(name, 15, colors().stageInk) })
 }
 
 // toggleBareMode switches 播放模式 on and off; Esc is the other way out.
@@ -322,7 +345,8 @@ func (a *App) toggleBareFullScreen() {
 
 // focusPlayerView shows one window over the whole content area. The grid keeps
 // decoding behind it, so leaving focus never reopens a stream.
-func (a *App) focusPlayerView(c *ui.Context) {
+func (a *App) focusPlayerView() {
+	c := ui.Current()
 	st := &a.playerPage
 	i := a.focusCell
 	if i < 0 || i >= st.split {
@@ -342,50 +366,53 @@ func (a *App) focusPlayerView(c *ui.Context) {
 			a.playerCellFailed(i, errStreamEnded)
 		}
 	}
-	ui.Column(c).Fill().Background(a.stageFill()).Children(func() {
-		stage := ui.Box(c).Fill()
+	// TODO(mygo 1.0): .Background(a.stageFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(a.stageFill())).Children(func() {
+		stage := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+		// TODO(mygo 1.0): DoubleClicked() is gone: use .OnPointer and the event's click count
 		if stage.DoubleClicked() && (cell.state == cellEmpty || cell.state == cellError) &&
 			strings.TrimSpace(cell.addr) != "" {
 			a.playPlayerCell(i)
 			a.invalidate()
 		}
-		sk := a.inkSet(c, cell)
+		sk := a.inkSet(cell)
 		stage.Children(func() {
-			a.playerCellStage(c, i)
-			a.cellBrackets(c, i, 0)
+			a.playerCellStage(i)
+			a.cellBrackets(i, 0)
 			// A recording is announced in the picture's top-right corner, always
 			// on, exactly as the wall's own cells announce it.
 			// 录像在画面右上角常显，与墙上的格宣布方式一致。
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if cell.recording {
-				ui.Row(c).Absolute().Right(6).Top(6).Gap(5).AlignItems(ui.Center).IgnoreInput(true).Children(func() {
-					dot(c, ui.Hex("#ff453a"), 7)
-					ui.Text(c, T("wall.recording")).FontSize(11).Bold().
-						TextColor(ui.RGBA(255, 255, 255, 0.95)).TextShadow(0, 1, 3, ui.RGBA(0, 0, 0, 0.7)).SingleLine()
+				ui.Row().Style(s.Position(s.Absolute), s.Right(6), s.Top(6), s.Gap(5), s.Align(s.Center)).IgnoreInput(true).Children(func() {
+					dot(s.Hex("#ff453a"), 7)
+					ui.Text(T("wall.recording")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(s.RGBA(255, 255, 255, 0.95)), ui.TextShadow(0, 1, 3, s.RGBA(0, 0, 0, 0.7)), s.SingleLine(true))
 				})
 			}
 			// The picture keeps the wall's own quiet labels: the playing dot, the
 			// sound glyph and the plain name with one soft shadow behind it.
 			playing := cell.state == cellPlaying && !cell.paused
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if playing {
-				ui.Box(c).Absolute().Left(8).Top(8).Size(6, 6).Radius(999).
-					Background(c.Theme().Accent).IgnoreInput(true)
+				ui.Box().Style(s.Position(s.Absolute), s.Left(8), s.Top(8), s.Width(6), s.Height(6), s.Radius(999), s.Background(s.Palette.
+					Accent)).IgnoreInput(true)
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if st.audioOn && i == st.audioFocus && cell.audio && playing {
-				ui.Row(c).Absolute().Right(8).Top(7).Gap(4).AlignItems(ui.Center).
+				ui.Row().Style(s.Position(s.Absolute), s.Right(8), s.Top(7), s.Gap(4), s.Align(s.Center)).
 					IgnoreInput(true).Children(func() {
-					icon(c, "volume", 13, ui.RGBA(255, 255, 255, 0.8))
-					dot(c, ui.Hex("#30d158"), 4)
+					icon("volume", 13, s.RGBA(255, 255, 255, 0.8))
+					dot(s.Hex("#30d158"), 4)
 				})
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if cell.sourceName != "" {
-				ink, shade := ui.RGBA(255, 255, 255, 0.78), ui.RGBA(0, 0, 0, 0.7)
+				ink, shade := s.RGBA(255, 255, 255, 0.78), s.RGBA(0, 0, 0, 0.7)
 				if !a.cellShowsPicture(cell) {
-					ink, shade = sk.muted, ui.Transparent
+					ink, shade = sk.muted, s.Transparent
 				}
-				ui.Row(c).Absolute().Left(9).Bottom(7).MaxWidthPercent(82).Gap(6).
-					AlignItems(ui.Center).IgnoreInput(true).Children(func() {
-					ui.Text(c, cell.sourceName).FontSize(11).TextColor(ink).
-						TextShadow(0, 1, 3, shade).SingleLine().Ellipsis("…")
+				ui.Row().Style(s.Position(s.Absolute), s.Left(9), s.Bottom(7), s.MaxWidth(s.Percent(82)), s.Gap(6), s.Align(s.Center)).IgnoreInput(true).Children(func() {
+					ui.Text(cell.sourceName).Style(s.FontSize(11), s.TextColor(ink), ui.TextShadow(0, 1, 3, shade), s.SingleLine(true), s.Ellipsis("…"))
 				})
 			}
 		})
@@ -394,17 +421,19 @@ func (a *App) focusPlayerView(c *ui.Context) {
 		// They fade together, and the only state that holds them up is a paused
 		// file, whose controls are the only way to press play again — a live
 		// picture, an idle slot or an error lets the chrome go like a player's.
-		top := ui.Box(c).Absolute().Left(0).Right(0).Top(0).Height(48)
-		bottom := ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(120)
+		top := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(48))
+		bottom := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(120))
 		hold := cell.local && cell.paused
-		alpha := a.chromeOpacity(top.Hovered() || bottom.Hovered(), hold || a.transportKeyHold(c), c)
+		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+		alpha := a.chromeOpacity(top.Hovered() || bottom.Hovered(), hold || a.transportKeyHold())
 		a.chromeAlpha = alpha
 		top.Children(func() {
 			if alpha <= 0.01 {
 				return
 			}
-			ui.Row(c).FillWidth().Padding(8, 10).Gap(6).AlignItems(ui.Center).
-				Opacity(alpha).Children(func() {
+			// TODO(mygo 1.0): .Opacity(alpha) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(6), s.Align(s.Center), s.Opacity(alpha)).Children(func() {
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if cell.state != cellPlaying {
 					status, ink := T("state.notPlaying"), sk.muted
 					switch cell.state {
@@ -415,20 +444,20 @@ func (a *App) focusPlayerView(c *ui.Context) {
 					case cellError:
 						status, ink = T("state.playFailed"), sk.danger
 					}
-					ui.Row(c).Gap(6).AlignItems(ui.Center).IgnoreInput(true).Children(func() {
-						dot(c, ink, 6)
-						ui.Text(c, status).FontSize(11).TextColor(sk.ink).
-							TextShadow(0, 1, 3, ui.RGBA(0, 0, 0, 0.7)).SingleLine()
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).IgnoreInput(true).Children(func() {
+						dot(ink, 6)
+						// TODO(mygo 1.0): .TextColor(sk.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(status).Style(s.FontSize(11), s.TextColor(sk.ink), ui.TextShadow(0, 1, 3, s.RGBA(0, 0, 0, 0.7)), s.SingleLine(true))
 					})
 				}
-				ui.Spacer(c)
+				ui.Spacer()
 				name, tip := "volume", T("wall.muteThis")
 				if !cell.audio {
 					name, tip = "mute", T("wall.unmuteThis")
 				}
-				a.playerCellButton(c, name, fmt.Sprintf(T("player.windowAudio"), i+1), tip,
+				a.playerCellButton(name, fmt.Sprintf(T("player.windowAudio"), i+1), tip,
 					false, !st.audioOn, func() { a.togglePlayerCellAudio(i) })
-				a.playerCellButton(c, "shrink", T("win.backToGrid"), T("win.backToGrid"),
+				a.playerCellButton("shrink", T("win.backToGrid"), T("win.backToGrid"),
 					false, false, a.exitFocus)
 			})
 		})
@@ -436,8 +465,9 @@ func (a *App) focusPlayerView(c *ui.Context) {
 			if alpha <= 0.01 {
 				return
 			}
+			// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 			w, _ := c.Size()
-			a.floatingTransport(c, i, alpha, w)
+			a.floatingTransport(i, alpha, w)
 		})
 	})
 }
@@ -507,10 +537,12 @@ func (a *App) toggleGridFullScreen() {
 
 // playerShortcuts binds the prototype's bare keys. A field that takes text keeps
 // them to itself, except Esc, which always reaches the dialogs.
-func (a *App) playerShortcuts(c *ui.Context) {
+func (a *App) playerShortcuts() {
 	// Ctrl+I opens the import dialog, Ctrl+L the stream information for the
 	// selected window and F1 the help; all are chords, so they stay available
 	// while a field has the text focus.
+	c := ui.Current()
+	// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
 	c.OnShortcut(ui.Ctrl, ui.KeyI, func() { a.openImport(-1) })
 	c.OnShortcut(ui.Ctrl, ui.KeyO, a.openLocalFiles)
 	c.OnShortcut(ui.Ctrl, ui.KeyL, func() { a.openStreamInfo(-1) })

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/conf"
@@ -18,11 +19,12 @@ import (
 
 // View builds the whole player window each frame on the main thread. Background
 // work (pull, decode, audio) publishes through post, so the view only reads state.
-func (a *App) View(c *ui.Context) {
+func (a *App) View() {
 	// The preference debounce has to run on every frame, including the focus and
 	// full-screen paths below that return early: a resume point saved while a
 	// film plays in the focus layer would otherwise never reach disk.
-	defer a.flushPrefs(c)
+	c := ui.Current()
+	defer a.flushPrefs()
 	// A "system" preference follows the OS appearance, which c.Theme() carries at
 	// the start of the pass, before SetTheme replaces it. An explicit choice wins
 	// for the rest of the session.
@@ -38,7 +40,7 @@ func (a *App) View(c *ui.Context) {
 	// panel here: the desktop's own menu beside this window reads as another
 	// app's, the way the system title bar did before it was hidden.
 	c.SetMenuPresentation(ui.PopoverMenus)
-	t := c.Theme()
+
 	// The floating transport's width is set while the wall paints; a page without
 	// it (focus, 播放模式) falls back to the window width.
 	a.transportWidth = 0
@@ -50,66 +52,66 @@ func (a *App) View(c *ui.Context) {
 	a.syncCarouselWindow()
 	// The play list's slide moves the window and the panel together; one frame at
 	// a time keeps the pictures still while it runs.
-	a.tickTreeAnim(c)
+	a.tickTreeAnim()
 	// The window's page size is the operator's: remember it as it settles so
 	// the next start opens the same view.
-	a.rememberWindowSize(c)
-	a.playerShortcuts(c)
-	a.tickPatrol(c)
-	a.tickLocalPositions(c)
+	a.rememberWindowSize()
+	a.playerShortcuts()
+	a.tickPatrol()
+	a.tickLocalPositions()
 	// The focus layer shows one window over everything; the wall keeps decoding
 	// underneath, so leaving it needs no new pull.
 	if a.focusCell >= 0 {
-		a.focusPlayerView(c)
-		a.renderLibraryDialogs(c)
-		a.renderInfoDialogs(c)
-		a.renderStaticDialogs(c)
-		a.renderConfirm(c)
-		a.renderToast(c)
+		a.focusPlayerView()
+		a.renderLibraryDialogs()
+		a.renderInfoDialogs()
+		a.renderStaticDialogs()
+		a.renderConfirm()
+		a.renderToast()
 		return
 	}
 	if a.gridFullScreen {
-		a.gridFullScreenView(c)
-		a.renderLibraryDialogs(c)
-		a.renderInfoDialogs(c)
-		a.renderStaticDialogs(c)
-		a.renderConfirm(c)
-		a.renderToast(c)
+		a.gridFullScreenView()
+		a.renderLibraryDialogs()
+		a.renderInfoDialogs()
+		a.renderStaticDialogs()
+		a.renderConfirm()
+		a.renderToast()
 		return
 	}
 	// 播放模式 keeps the picture and the local file's transport and drops
 	// every other surface, so a film reads like a player window, not a wall.
 	if a.bareMode {
-		a.bareView(c)
+		a.bareView()
 		// The dialogs still paint here: 添加源 on a slot opens the import dialog,
 		// and a layer that only draws the picture would swallow the click.
-		a.renderLibraryDialogs(c)
-		a.renderInfoDialogs(c)
-		a.renderStaticDialogs(c)
-		a.renderConfirm(c)
-		a.renderToast(c)
+		a.renderLibraryDialogs()
+		a.renderInfoDialogs()
+		a.renderStaticDialogs()
+		a.renderConfirm()
+		a.renderToast()
 		return
 	}
-	root := ui.Column(c).Fill().Background(t.Background)
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background))
 	root = root.Children(func() {
-		a.menuBarView(c)
-		a.workspaceView(c)
+		a.menuBarView()
+		a.workspaceView()
 		// The window's own controls float over the top-right corner, above the
 		// wall and the play list, each naming itself under the row.
-		a.windowButtons(c)
+		a.windowButtons()
 	})
 	// The whole window accepts a file drag; a drop on a cell is handled there.
-	a.handleWindowFiles(c, root)
-	a.renderLibraryDialogs(c)
-	a.renderInfoDialogs(c)
-	a.renderStaticDialogs(c)
-	a.renderConfirm(c)
-	a.renderToast(c)
+	a.handleWindowFiles(root)
+	a.renderLibraryDialogs()
+	a.renderInfoDialogs()
+	a.renderStaticDialogs()
+	a.renderConfirm()
+	a.renderToast()
 }
 
 // dividerGreen is the play list's resize line: WorkBuddy's mint green, which
 // reads as a handle rather than a border.
-var dividerGreen = ui.Hex("#10b981")
+var dividerGreen = s.Hex("#10b981")
 
 // syncWindowButtons keeps the system window controls of the hidden title bar on
 // the same side of light and dark as the drawn bar. Windows only; other
@@ -137,25 +139,25 @@ func (a *App) syncWindowButtons() {
 
 // workspaceView gives the wall the frame between the toolbar and the bottom.
 // The stage fills it, so the panels reach the window's edges as in the prototype.
-func (a *App) workspaceView(c *ui.Context) {
+func (a *App) workspaceView() {
 	// The stage behind the panes is the chrome fill; the pictures carry their own
 	// black.
-	bg := c.Theme().Background
-	ui.Box(c).Grow(1).FillWidth().Background(bg).Children(func() {
-		a.wallWithPanels(c)
+	bg := s.Palette.Background
+	ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Background(bg)).Children(func() {
+		a.wallWithPanels()
 	})
 }
 
 // wallWithPanels lays out the play list beside the wall, resizable and clamped
 // to 160..420. The events left for a window of their own, so the wall keeps
 // every pixel the play list does not take.
-func (a *App) wallWithPanels(c *ui.Context) {
+func (a *App) wallWithPanels() {
 	// A hidden play list leaves the wall the whole width; the top bar's
 	// sidebar switch is always there to bring it back. While the slide runs the
 	// panel is still drawn, at the width the window has grown by, so the wall
 	// keeps the size it had.
 	if !a.treeVisible && !a.treeAnimOn {
-		a.playerWallColumn(c)
+		a.playerWallColumn()
 		return
 	}
 	total := func() float32 {
@@ -168,18 +170,18 @@ func (a *App) wallWithPanels(c *ui.Context) {
 	if a.treeAnimOn {
 		size = &a.treeAnimWidth
 	}
-	a.panelSplit(c, size, total, func() {
-		a.libraryPanel(c)
+	a.panelSplit(size, total, func() {
+		a.libraryPanel()
 	}, func() {
-		a.playerWallColumn(c)
+		a.playerWallColumn()
 	})
 }
 
 // renderInfoDialogs draws the read-only 窗口属性 dialog; 流信息 lives in its own
 // peer window now, so it no longer scrims the wall.
-func (a *App) renderInfoDialogs(c *ui.Context) {
+func (a *App) renderInfoDialogs() {
 	if a.propsOpen {
-		a.propsView(c)
+		a.propsView()
 	}
 }
 
@@ -188,7 +190,7 @@ func (a *App) renderInfoDialogs(c *ui.Context) {
 // panel's width, and saves it when the pointer lets go. total is the whole
 // region the panel takes, grip included; during the play list's slide it shrinks
 // to zero, so the grip folds away with the panel and the wall never changes size.
-func (a *App) panelSplit(c *ui.Context, size *float32, total func() float32, first, second func()) {
+func (a *App) panelSplit(size *float32, total func() float32, first, second func()) {
 	reversed := a.cfg.UI.TreeRight
 	width := total()
 	if width < 0 {
@@ -202,25 +204,28 @@ func (a *App) panelSplit(c *ui.Context, size *float32, total func() float32, fir
 		}
 		// The line rides the player's edge, so it sits on the side of the grip
 		// that faces the wall.
-		align := ui.End
+		align := s.End
 		if reversed {
-			align = ui.Start
+			align = s.Start
 		}
-		side := ui.Column(c).Width(gripWidth).FillHeight().AlignItems(align).Cursor(ui.CursorResizeEW)
+		// TODO(mygo 1.0): .Width(gripWidth) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		side := ui.Column().Style(s.Width(gripWidth), s.Height(s.Fill), s.Align(align), s.Cursor(s.CursorResizeEW))
 		// The line exists only under the pointer (or during a drag), so at rest
 		// the play list and the wall are one surface. It is one pixel wide and
 		// fades out at both ends, as WorkBuddy's divider does.
+		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 		if side.Hovered() || a.panelDragging {
 			side.Children(func() {
-				ui.Column(c).Width(1).FillHeight().IgnoreInput(true).Children(func() {
+				ui.Column().Style(s.Width(1), s.Height(s.Fill)).IgnoreInput(true).Children(func() {
 					// Short fades at the ends, solid in between: the line reads as
 					// a divider, not a gradient.
-					ui.Box(c).Height(26).FillWidth().Gradient(ui.Transparent, dividerGreen, 180)
-					ui.Box(c).Grow(1).FillWidth().Background(dividerGreen)
-					ui.Box(c).Height(26).FillWidth().Gradient(dividerGreen, ui.Transparent, 180)
+					ui.Box().Style(s.Height(26), s.Width(s.Fill), ui.GradientFill(ui.LinearGradient{From: s.Transparent, To: dividerGreen, Angle: 180}))
+					ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Background(dividerGreen))
+					ui.Box().Style(s.Height(26), s.Width(s.Fill), ui.GradientFill(ui.LinearGradient{From: dividerGreen, To: s.Transparent, Angle: 180}))
 				})
 			})
 		}
+		// TODO(mygo 1.0): Dragged is gone: .OnPointer gets the moves of a press on the element (Kind ui.PointerMove, X and Y in its box) wherever the pointer goes; .Draggable(offset, ui.DraggableOptions{…}) moves it with a *ui.Signal[ui.Point]
 		dx, _, held := side.Dragged()
 		if held {
 			a.panelDragging = true
@@ -236,51 +241,55 @@ func (a *App) panelSplit(c *ui.Context, size *float32, total func() float32, fir
 		}
 	}
 	pane := func(body func()) {
-		ui.Box(c).Width(paneWidth).FillHeight().Clip().Children(body)
+		// TODO(mygo 1.0): .Width(paneWidth) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(s.Width(paneWidth), s.Height(s.Fill), s.Overflow(s.Clip)).Children(body)
 	}
-	ui.Row(c).FillHeight().FillWidth().Children(func() {
+	ui.Row().Style(s.Height(s.Fill), s.Width(s.Fill)).Children(func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if reversed {
-			ui.Box(c).Grow(1).FillHeight().Children(second)
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill)).Children(second)
 			grip()
 			pane(first)
 			return
 		}
 		pane(first)
 		grip()
-		ui.Box(c).Grow(1).FillHeight().Children(second)
+		ui.Box().Style(s.Grow(1), s.Height(s.Fill)).Children(second)
 	})
 }
 
 // playerWallColumn gives the grid every pixel the play list does not take. The
 // control bar floats inside the page, so the column itself is one surface.
-func (a *App) playerWallColumn(c *ui.Context) {
-	ui.Box(c).Grow(1).FillHeight().Children(func() {
-		a.playerPageView(c)
+func (a *App) playerWallColumn() {
+	ui.Box().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
+		a.playerPageView()
 	})
 }
 
 // renderToast is the bottom-center pill shown for 2.2 seconds. A destructive
 // action keeps it longer and adds 撤销, which runs the undo and closes it.
-func (a *App) renderToast(c *ui.Context) {
+func (a *App) renderToast() {
+	c := ui.Current()
 	if a.toastText == "" || time.Now().After(a.toastUntil) {
 		a.toastFn = nil
 		return
 	}
+	// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 	c.After(time.Until(a.toastUntil))
-	t := c.Theme()
+
 	// The local transport occupies the strip along the bottom; the pill steps
 	// above it so it never covers a control the operator may need.
 	bottom := float32(40)
 	if a.focusCell >= 0 || a.localTransportCell() >= 0 {
 		bottom = 84
 	}
-	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(0).Right(0).Bottom(bottom).Center().Children(func() {
-			ui.Row(c).Background(t.Inverse).Radius(999).Padding(9, 20).
-				Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.25)).AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Text(c, a.toastText).FontSize(13).TextColor(t.InverseText)
+	ui.Overlay(func() {
+		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(bottom), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Row().Style(s.Background(s.Palette.Inverse), s.Radius(999), s.Padding(9, 20), s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: s.RGBA(0, 0, 0, 0.25)}), s.Align(s.Center), s.Gap(12)).Children(func() {
+				ui.Text(a.toastText).Style(s.FontSize(13), s.TextColor(s.Palette.InverseText))
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if a.toastFn != nil {
-					ui.ButtonBase(c).Radius(999).Padding(2, 8).Cursor(ui.CursorPointer).
+					ui.ButtonBase().Style(s.Radius(999), s.Padding(2, 8), s.Cursor(s.CursorPointer)).
 						OnClick(func() {
 							fn := a.toastFn
 							a.toastFn = nil
@@ -291,7 +300,7 @@ func (a *App) renderToast(c *ui.Context) {
 							}
 							a.invalidate()
 						}).Children(func() {
-						ui.Text(c, T("common.undo")).FontSize(13).Bold().TextColor(ui.Hex("#7fe0a8"))
+						ui.Text(T("common.undo")).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(s.Hex("#7fe0a8")))
 					})
 				}
 			})
@@ -444,6 +453,7 @@ func (a *App) post(fn func()) {
 
 func (a *App) invalidate() {
 	if a.win != nil {
+		// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 		a.win.Invalidate()
 	}
 	// The inspector peers paint from the same state, so a change the wall made

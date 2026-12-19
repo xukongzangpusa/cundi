@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/player"
@@ -31,8 +32,7 @@ func (a *App) closeProps() {
 	a.invalidate()
 }
 
-func (a *App) propsView(c *ui.Context) {
-	t := c.Theme()
+func (a *App) propsView() {
 	cell := &a.playerPage.cells[a.propsCell]
 	rows := [][2]string{
 		{T("info.windowIndex"), "#" + strconv.Itoa(a.propsCell+1)},
@@ -43,19 +43,20 @@ func (a *App) propsView(c *ui.Context) {
 		{T("info.decoding"), decodeUseLabel(cell)},
 		{T("info.audio"), audioOutputLabel(a, cell)},
 	}
-	dialogCard(c, a.closeProps, 420, func() {
-		ui.Column(c).Children(func() {
-			dialogHeader(c, T("info.windowProps"), T("info.windowPropsSub"), 420, a.closeProps)
-			ui.Column(c).Padding(14).Gap(10).Children(func() {
+	dialogCard(a.closeProps, 420, func() {
+		ui.Column().Children(func() {
+			dialogHeader(T("info.windowProps"), T("info.windowPropsSub"), 420, a.closeProps)
+			ui.Column().Style(s.Padding(14), s.Gap(10)).Children(func() {
+				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for _, row := range rows {
-					ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-						ui.Text(c, row[0]).FontSize(12).TextColor(t.TextMuted).Width(74)
-						ui.Text(c, row[1]).FontSize(12).TextColor(t.Text).Grow(1).Wrap()
+					ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
+						ui.Text(row[0]).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Width(74))
+						ui.Text(row[1]).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.Grow(1))
 					})
 				}
 			})
-			dialogFooter(c, func() {
-				dialogPrimaryButton(c, T("common.close"), a.closeProps)
+			dialogFooter(func() {
+				dialogPrimaryButton(T("common.close"), a.closeProps)
 			})
 		})
 	})

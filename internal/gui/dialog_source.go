@@ -9,6 +9,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/data"
@@ -84,47 +85,51 @@ func (a *App) groupOfSource(id string) *data.MediaGroup {
 	return nil
 }
 
-func (a *App) sourceEditorView(c *ui.Context) {
+func (a *App) sourceEditorView() {
 	st := &a.lib
-	t := c.Theme()
+
 	title := T("library.newSource")
 	if st.editorID != "" {
 		title = T("library.editSource")
 	}
-	dialogCard(c, a.closeSourceEditor, 500, func() {
-		ui.Column(c).Children(func() {
-			dialogHeader(c, title, T("library.editHint"), 500, a.closeSourceEditor)
-			ui.Column(c).Padding(14).Gap(10).Children(func() {
-				fieldLabel(c, T("common.name"))
-				dialogInput(c, &st.editorName, T("common.nameExample"), a.saveSourceEditor)
-				fieldLabel(c, T("import.streamUrls"))
-				dialogInput(c, &st.editorURL,
+	dialogCard(a.closeSourceEditor, 500, func() {
+		ui.Column().Children(func() {
+			dialogHeader(title, T("library.editHint"), 500, a.closeSourceEditor)
+			ui.Column().Style(style.Padding(14), style.Gap(10)).Children(func() {
+				fieldLabel(T("common.name"))
+				dialogInput(&st.editorName, T("common.nameExample"), a.saveSourceEditor)
+				fieldLabel(T("import.streamUrls"))
+				dialogInput(&st.editorURL,
 					T("import.urlExample"), a.saveSourceEditor)
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if addr := strings.TrimSpace(st.editorURL); addr != "" {
 					if proto := pull.Detect(addr); proto != "" {
 						if pull.Supported(proto) {
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								tag(c, protocolLabel(proto))
-								ui.Text(c, T("library.directPlay")).FontSize(11).TextColor(t.TextMuted)
+							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+								tag(protocolLabel(proto))
+								ui.Text(T("library.directPlay")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 							})
 						} else {
-							ui.Textf(c, T("library.saveOnly"), protocolLabel(proto)).
-								FontSize(11).TextColor(colors(c).warning)
+							// TODO(mygo 1.0): .TextColor(colors().warning) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Textf(T("library.saveOnly"), protocolLabel(proto)).
+								Style(style.FontSize(11), style.TextColor(colors().warning))
 						}
 					} else if isLocalAddress(addr) {
-						ui.Text(c, T("library.saveAsLocal")).FontSize(11).TextColor(t.TextMuted)
+						ui.Text(T("library.saveAsLocal")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 					}
 				}
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if st.editorLocal != "" {
 					if strings.TrimSpace(st.editorURL) != st.editorLocal {
-						ui.Text(c, T("library.localToStream")).
-							FontSize(11).TextColor(colors(c).warning)
+						// TODO(mygo 1.0): .TextColor(colors().warning) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(T("library.localToStream")).
+							Style(style.FontSize(11), style.TextColor(colors().warning))
 					} else {
-						ui.Text(c, T("library.keepLocalHint")).
-							FontSize(11).TextColor(t.TextMuted)
+						ui.Text(T("library.keepLocalHint")).
+							Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 					}
 				}
-				fieldLabel(c, T("library.group"))
+				fieldLabel(T("library.group"))
 				options, ids := a.groupOptions()
 				selected := T("import.noGroup")
 				for i, id := range ids {
@@ -133,7 +138,8 @@ func (a *App) sourceEditorView(c *ui.Context) {
 						break
 					}
 				}
-				if compactSelect(c, &selected, options, 220).Changed() {
+				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+				if compactSelect(&selected, options, 220).Changed() {
 					for i, name := range options {
 						if name == selected {
 							st.editorGroup = ids[i]
@@ -141,13 +147,15 @@ func (a *App) sourceEditorView(c *ui.Context) {
 						}
 					}
 				}
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if st.editorErr != "" {
-					ui.Text(c, st.editorErr).FontSize(12).TextColor(colors(c).danger).Wrap()
+					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(st.editorErr).Style(style.FontSize(12), style.TextColor(colors().danger))
 				}
 			})
-			dialogFooter(c, func() {
-				dialogButton(c, T("common.cancel"), a.closeSourceEditor)
-				dialogPrimaryButton(c, T("common.save"), a.saveSourceEditor)
+			dialogFooter(func() {
+				dialogButton(T("common.cancel"), a.closeSourceEditor)
+				dialogPrimaryButton(T("common.save"), a.saveSourceEditor)
 			})
 		})
 	})
@@ -164,8 +172,8 @@ func (a *App) groupOptions() ([]string, []string) {
 	return options, ids
 }
 
-func fieldLabel(c *ui.Context, text string) {
-	ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted)
+func fieldLabel(text string) {
+	ui.Text(text).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 }
 
 func (a *App) saveSourceEditor() {

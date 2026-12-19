@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,8 +39,7 @@ func (a *App) saveSeekStep() {
 
 // seekStepView is the custom step dialog: a small stepper field (value with −/+
 // on either side), a one-line hint and a compact footer.
-func (a *App) seekStepView(c *ui.Context) {
-	t := c.Theme()
+func (a *App) seekStepView() {
 	bump := func(delta int) {
 		n, err := strconv.Atoi(strings.TrimSpace(a.seekStepInput))
 		if err != nil {
@@ -56,47 +56,53 @@ func (a *App) seekStepView(c *ui.Context) {
 		a.seekStepErr = ""
 		a.invalidate()
 	}
-	dialogCard(c, a.closeSeekStep, 280, func() {
-		ui.Column(c).Children(func() {
-			dialogHeader(c, T("menu.seekStep"), T("menu.seekStepHint"), 280, a.closeSeekStep)
-			ui.Column(c).Padding(18, 16).Gap(10).Children(func() {
-				ui.Row(c).Justify(ui.Center).AlignItems(ui.Center).Gap(6).Children(func() {
+	dialogCard(a.closeSeekStep, 280, func() {
+		ui.Column().Children(func() {
+			dialogHeader(T("menu.seekStep"), T("menu.seekStepHint"), 280, a.closeSeekStep)
+			ui.Column().Style(s.Padding(18, 16), s.Gap(10)).Children(func() {
+				ui.Row().Style(s.Justify(s.Center), s.Align(s.Center), s.Gap(6)).Children(func() {
 					nudge := func(label, tip string, delta int) {
-						btn := ui.ButtonBase(c).Size(24, 24).Center().Radius(6).
-							Cursor(ui.CursorPointer).Tooltip(tip)
+						btn := ui.ButtonBase().Style(s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)).Tooltip(tip)
+						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 						if btn.Hovered() {
-							btn = btn.Background(t.SurfaceHover)
+							// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+							btn = btn.Background(s.Palette.SurfaceHover)
 						}
 						btn.OnClick(func() { bump(delta) }).Children(func() {
-							ui.Text(c, label).FontSize(12).TextColor(t.TextMuted)
+							ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 						})
 					}
 					nudge("−", T("menu.decreaseSecond"), -1)
-					field := ui.Box(c).Width(76).Height(26).Center().Radius(3).
-						Background(t.Background)
+					field := ui.Box().Style(s.Width(76), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.Radius(3), s.Background(s.Palette.
+						Background))
 					field.Children(func() {
-						input := ui.TextInputBase(c, &a.seekStepInput).FillWidth().
-							Height(20).TextAlign(ui.Center).FontSize(12).
-							OnSubmit(a.saveSeekStep)
+						// TODO(mygo 1.0): ui.TextInputBase takes a signal in 1.0, not a pointer: keep a.seekStepInput in a *ui.Signal and pass it
+						input := ui.TextInputBase(&a.seekStepInput).
+							OnSubmit(a.saveSeekStep).Style(s.Width(s.Fill), s.Height(20), s.TextAlign(s.Center), s.FontSize(12))
+
 						// The box draws the look, so it also draws the focus ring.
 						if input.Focused() {
-							field.Border(1, t.Accent)
+							// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+							field.Border(1, s.Palette.Accent)
 						} else {
-							field.Border(1, t.Border)
+							// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+							field.Border(1, s.Palette.Border)
 						}
 					})
 					nudge("+", T("menu.increaseSecond"), 1)
-					ui.Text(c, T("common.secondsUnit")).FontSize(11).TextColor(t.TextMuted)
+					ui.Text(T("common.secondsUnit")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				})
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if a.seekStepErr != "" {
-					ui.Text(c, a.seekStepErr).FontSize(11).TextColor(colors(c).danger).Wrap()
+					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(a.seekStepErr).Style(s.FontSize(11), s.TextColor(colors().danger))
 				} else {
-					ui.Text(c, T("menu.secondsRange")).FontSize(11).TextColor(t.TextMuted)
+					ui.Text(T("menu.secondsRange")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				}
 			})
-			dialogFooter(c, func() {
-				dialogButton(c, T("common.cancel"), a.closeSeekStep)
-				dialogPrimaryButton(c, T("common.apply"), a.saveSeekStep)
+			dialogFooter(func() {
+				dialogButton(T("common.cancel"), a.closeSeekStep)
+				dialogPrimaryButton(T("common.apply"), a.saveSeekStep)
 			})
 		})
 	})

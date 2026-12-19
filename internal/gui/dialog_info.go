@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/player"
@@ -35,36 +36,37 @@ func (a *App) closeStreamInfo() {
 	a.invalidate()
 }
 
-func (a *App) streamInfoView(c *ui.Context) {
+func (a *App) streamInfoView() {
+	c := ui.Current()
 	st := &a.streamInfo
-	t := c.Theme()
-	dialogCard(c, a.closeStreamInfo, 780, func() {
-		ui.Column(c).Height(dialogHeight(c, 540)).Children(func() {
-			dialogHeader(c, T("info.title"), T("info.subtitle"), 780, a.closeStreamInfo)
-			ui.Row(c).Grow(1).FillWidth().Gap(12).Padding(12, 14).Children(func() {
-				a.streamInfoList(c)
+
+	dialogCard(a.closeStreamInfo, 780, func() {
+		ui.Column().Style(s.Height(dialogHeight(540))).Children(func() {
+			dialogHeader(T("info.title"), T("info.subtitle"), 780, a.closeStreamInfo)
+			ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.Gap(12), s.Padding(12, 14)).Children(func() {
+				a.streamInfoList()
 				// The detail pane scrolls: at 适中/更大 the logical window is
 				// shorter, and every field must stay reachable. The right gutter
 				// keeps the content clear of the overlay scroll bar. Selectable
 				// lets the operator drag over any field — value, label or log
 				// line — and copy it from the menu, the way an inspector's text
 				// is taken away.
-				ui.Scroll(c).Grow(1).FillHeight().Children(func() {
-					ui.Column(c).FillWidth().Padding(0, 14, 0, 0).Selectable().
-						Children(func() { a.streamInfoDetail(c) })
+				ui.ScrollView().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(0, 14, 0, 0)).Selectable().
+						Children(func() { a.streamInfoDetail() })
 				})
 			})
-			dialogFooter(c, func() {
-				ui.Checkbox(c, &st.auto, T("info.autoRefresh")).FontSize(12).
-					Cursor(ui.CursorPointer)
-				ui.Textf(c, T("info.updatedAt"), st.updated.Format("15:04:05")).
-					FontSize(11).TextColor(t.TextMuted)
-				ui.Spacer(c)
-				dialogButton(c, T("common.refresh"), func() {
+			dialogFooter(func() {
+				// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep st.auto in a *ui.Signal and pass it
+				ui.Checkbox(&st.auto, T("info.autoRefresh")).Style(s.FontSize(12), s.Cursor(s.CursorPointer))
+				ui.Textf(T("info.updatedAt"), st.updated.Format("15:04:05")).
+					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				ui.Spacer()
+				dialogButton(T("common.refresh"), func() {
 					st.updated = time.Now()
 					a.invalidate()
 				})
-				dialogPrimaryButton(c, T("common.close"), a.closeStreamInfo)
+				dialogPrimaryButton(T("common.close"), a.closeStreamInfo)
 			})
 		})
 	})
@@ -72,6 +74,7 @@ func (a *App) streamInfoView(c *ui.Context) {
 	// ticked; the pass that refreshes schedules the next one.
 	if st.open && st.auto {
 		if wait := time.Until(st.updated.Add(time.Second)); wait > 0 {
+			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 			c.After(wait)
 		} else {
 			st.updated = time.Now()
@@ -80,14 +83,16 @@ func (a *App) streamInfoView(c *ui.Context) {
 	}
 }
 
-func (a *App) streamInfoList(c *ui.Context) {
+func (a *App) streamInfoList() {
 	st := &a.streamInfo
-	t := c.Theme()
-	p := colors(c)
-	ui.Column(c).Width(190).FillHeight().Background(p.surface2).Radius(0).
-		Border(1, t.Border).Clip().Children(func() {
-		ui.Scroll(c).Fill().FillWidth().Children(func() {
-			ui.Column(c).Padding(4).Gap(1).Children(func() {
+
+	p := colors()
+	// TODO(mygo 1.0): .Background(p.surface2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(s.Width(190), s.Height(s.Fill), s.Background(p.surface2), s.Radius(0), s.BorderWidth(1), s.BorderColor(s.Palette.
+		Border), s.Overflow(s.Clip)).Children(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Padding(4), s.Gap(1)).Children(func() {
+				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for i := 0; i < a.playerPage.split; i++ {
 					i := i
 					cell := &a.playerPage.cells[i]
@@ -103,22 +108,24 @@ func (a *App) streamInfoList(c *ui.Context) {
 					// The selected row keeps its well; a row the pointer rests on
 					// lights one step up from the panel, so the list answers the
 					// hand the way the menus do.
-					row := ui.Row(c).FillWidth().Padding(4, 6).Gap(6).Radius(6).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					bg := ui.Transparent
+					row := ui.Row().Style(s.Width(s.Fill), s.Padding(4, 6), s.Gap(6), s.Radius(6), s.Align(s.Center), s.Cursor(s.CursorPointer))
+					bg := s.Transparent
+					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 					switch {
 					case i == st.cell:
 						bg = p.soft
 					case row.Hovered():
-						bg = t.SurfacePressed
+						bg = s.Palette.SurfacePressed
 					}
+					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 					row.Background(bg).
 						OnClick(func() { st.cell = i; st.updated = time.Now(); a.invalidate() }).
 						Children(func() {
-							ui.Box(c).Size(7, 7).Radius(999).Background(ink)
-							ui.Text(c, a.cellName(i)).FontSize(12).TextColor(t.Text).
-								Grow(1).SingleLine().Ellipsis("…")
-							ui.Textf(c, "%d", i+1).FontSize(11).TextColor(p.placeholder)
+							// TODO(mygo 1.0): .Background(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Box().Style(s.Width(7), s.Height(7), s.Radius(999), s.Background(ink))
+							ui.Text(a.cellName(i)).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
+							// TODO(mygo 1.0): .TextColor(p.placeholder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Textf("%d", i+1).Style(s.FontSize(11), s.TextColor(p.placeholder))
 						})
 				}
 			})
@@ -126,14 +133,14 @@ func (a *App) streamInfoList(c *ui.Context) {
 	})
 }
 
-func (a *App) streamInfoDetail(c *ui.Context) {
+func (a *App) streamInfoDetail() {
 	st := &a.streamInfo
 	cell := &a.playerPage.cells[st.cell]
 	var info player.Info
 	if cell.stream != nil {
 		info = cell.stream.Info()
 	}
-	a.infoSection(c, T("info.video"), [][2]string{
+	a.infoSection(T("info.video"), [][2]string{
 		{T("info.codec"), codecLabel(info.Video.Codec, info.Video.Profile)},
 		{T("info.resolution"), resolutionLabel(info.Video.Width, info.Video.Height)},
 		{T("info.frameRate"), frameRateLabel(info.Video.FrameRate)},
@@ -150,8 +157,8 @@ func (a *App) streamInfoDetail(c *ui.Context) {
 	if !info.HasAudio {
 		audio = [][2]string{{T("info.audioStream"), T("info.noAudio")}}
 	}
-	a.infoSection(c, T("info.audio"), audio)
-	a.infoSection(c, T("info.stream"), [][2]string{
+	a.infoSection(T("info.audio"), audio)
+	a.infoSection(T("info.stream"), [][2]string{
 		{T("info.windowName"), a.cellName(st.cell)},
 		{T("import.streamUrls"), orText(cell.addr, T("info.notConfigured"))},
 		{T("info.protocol"), protocolText(cell.addr)},
@@ -159,8 +166,8 @@ func (a *App) streamInfoDetail(c *ui.Context) {
 		{T("info.container"), orDash(info.Container)},
 		{T("info.audioOutput"), audioOutputLabel(a, cell)},
 	})
-	a.infoSection(c, T("info.log"), nil)
-	a.streamLogs(c, cell)
+	a.infoSection(T("info.log"), nil)
+	a.streamLogs(cell)
 }
 
 // infoSection is one titled table of key/value rows; a nil rows slice draws only
@@ -168,23 +175,23 @@ func (a *App) streamInfoDetail(c *ui.Context) {
 // with a hairline between them, so the eye scans one attribute at a time; the
 // whole pane is Selectable, so any value is a drag and a right-click away from
 // the clipboard.
-func (a *App) infoSection(c *ui.Context, title string, rows [][2]string) {
+func (a *App) infoSection(title string, rows [][2]string) {
+	c := ui.Current()
 	t := c.Theme()
-	hair := ui.RGBA(255, 255, 255, 0.06)
+	hair := s.RGBA(255, 255, 255, 0.06)
 	if !t.Dark {
-		hair = ui.RGBA(0, 0, 0, 0.06)
+		hair = s.RGBA(0, 0, 0, 0.06)
 	}
-	ui.Text(c, title).Bold().FontSize(13).TextColor(t.Text).Padding(5, 0)
+	ui.Text(title).Style(s.FontWeight(s.Bold), s.FontSize(13), s.TextColor(s.Palette.Text), s.Padding(5, 0))
 	for idx, row := range rows {
 		idx, row := idx, row
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Row(c).FillWidth().Gap(8).Height(24).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, row[0]).FontSize(12).TextColor(t.TextMuted).Width(84)
-				ui.Text(c, row[1]).FontSize(12).TextColor(t.Text).Grow(1).
-					SingleLine().Ellipsis("…").Tooltip(row[1])
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Height(24), s.Align(s.Center)).Children(func() {
+				ui.Text(row[0]).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Width(84))
+				ui.Text(row[1]).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.Grow(1), s.SingleLine(true), s.Ellipsis("…")).Tooltip(row[1])
 			})
 			if idx < len(rows)-1 {
-				ui.Box(c).Height(1).FillWidth().Background(hair)
+				ui.Box().Style(s.Height(1), s.Width(s.Fill), s.Background(hair))
 			}
 		})
 	}
@@ -192,30 +199,33 @@ func (a *App) infoSection(c *ui.Context, title string, rows [][2]string) {
 
 // streamLogs is the window's real log ring, oldest first, in a monospace-looking
 // block with a colored level dot.
-func (a *App) streamLogs(c *ui.Context, cell *playerCell) {
-	t := c.Theme()
-	p := colors(c)
-	ui.Box(c).FillWidth().Height(94).Background(p.surface2).Radius(0).
-		Border(1, t.Border).Clip().Children(func() {
+func (a *App) streamLogs(cell *playerCell) {
+	p := colors()
+	// TODO(mygo 1.0): .Background(p.surface2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Box().Style(s.Width(s.Fill), s.Height(94), s.Background(p.surface2), s.Radius(0), s.BorderWidth(1), s.BorderColor(s.Palette.
+		Border), s.Overflow(s.Clip)).Children(func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(cell.logs) == 0 {
-			ui.Box(c).Fill().Center().Children(func() {
-				ui.Text(c, T("info.noLog")).FontSize(12).TextColor(p.placeholder)
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				// TODO(mygo 1.0): .TextColor(p.placeholder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(T("info.noLog")).Style(s.FontSize(12), s.TextColor(p.placeholder))
 			})
 			return
 		}
-		ui.Scroll(c).Fill().FillWidth().Children(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			// The right gutter keeps the text clear of this box's own overlay
 			// scroll bar.
-			ui.Column(c).Padding(4, 14, 4, 8).Gap(1).Children(func() {
+			ui.Column().Style(s.Padding(4, 14, 4, 8), s.Gap(1)).Children(func() {
+				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for _, l := range cell.logs {
-					ink := t.TextMuted
+					ink := s.Palette.TextMuted
 					if l.Level == eventWarn {
 						ink = p.warning
 					} else if l.Level == eventError {
 						ink = p.danger
 					}
-					ui.Textf(c, "%s  %s", l.Clock, l.Text).
-						FontSize(11).TextColor(ink).SingleLine().Ellipsis("…").Tooltip(l.Text)
+					ui.Textf("%s  %s", l.Clock, l.Text).
+						Style(s.FontSize(11), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…")).Tooltip(l.Text)
 				}
 			})
 		})

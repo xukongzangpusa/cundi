@@ -8,6 +8,7 @@ package gui
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -73,14 +74,14 @@ type look struct {
 	// hair is the one-pixel line the prototype draws between chrome areas: a
 	// whisper of white on the dark looks, of black on the light ones, and of the
 	// look's own pigment on the two lacquer skins.
-	hair ui.Color
+	hair s.Color
 	// sel is the wash a hover or an open menu wears: quiet enough to read as
 	// light behind the label rather than a block of paint.
-	sel ui.Color
+	sel s.Color
 	// trkbg is the unfilled part of a seek or level track; tick is the seek
 	// thumb's own ink, which the gold skins lift above their text.
-	trkbg ui.Color
-	tick  ui.Color
+	trkbg s.Color
+	tick  s.Color
 	// wm is the watermark's opacity: faint on every look, a touch stronger where
 	// the stage is light so the mark still reads on paper.
 	wm float32
@@ -124,10 +125,10 @@ var looks = map[string]look{
 		text: "#f2f2f4", textMuted: "#9a9aa3",
 		accent: "#f2f2f4", accentHover: "#ffffff", accentPressed: "#e6e6ea", accentText: "#101012",
 		warning: "#e3b04b", danger: "#e5656b", success: "#5fbf8f",
-		hair:  ui.RGBA(255, 255, 255, 0.08),
-		sel:   ui.RGBA(255, 255, 255, 0.07),
-		trkbg: ui.RGBA(255, 255, 255, 0.22),
-		tick:  ui.Hex("#ffffff"),
+		hair:  s.RGBA(255, 255, 255, 0.08),
+		sel:   s.RGBA(255, 255, 255, 0.07),
+		trkbg: s.RGBA(255, 255, 255, 0.22),
+		tick:  s.Hex("#ffffff"),
 		wm:    0.07,
 	},
 	// 浅色 is the same layout on a light canvas: white panels, dark text and a
@@ -146,10 +147,10 @@ var looks = map[string]look{
 		accent: "#1c1c1e", accentHover: "#333336", accentPressed: "#101012", accentText: "#ffffff",
 		warning: "#a8710f", danger: "#c0392b", success: "#2f7d4f",
 		stage: "#e6e6ea",
-		hair:  ui.RGBA(0, 0, 0, 0.09),
-		sel:   ui.RGBA(0, 0, 0, 0.05),
-		trkbg: ui.RGBA(0, 0, 0, 0.18),
-		tick:  ui.Hex("#1c1c1e"),
+		hair:  s.RGBA(0, 0, 0, 0.09),
+		sel:   s.RGBA(0, 0, 0, 0.05),
+		trkbg: s.RGBA(0, 0, 0, 0.18),
+		tick:  s.Hex("#1c1c1e"),
 		wm:    0.10,
 		light: true,
 	},
@@ -175,10 +176,10 @@ var looks = map[string]look{
 		accent: "#e0392f", accentHover: "#f04a3d", accentPressed: "#c42f26", accentText: "#ffffff",
 		warning: "#e8b44f", danger: "#ff9068", success: "#58c08d",
 		bar: "#5e1a1c", stage: "#2a0c0f", colour: true,
-		hair:  ui.RGBA(249, 238, 240, 0.10),
-		sel:   ui.RGBA(224, 57, 47, 0.14),
-		trkbg: ui.RGBA(255, 255, 255, 0.22),
-		tick:  ui.Hex("#ffffff"),
+		hair:  s.RGBA(249, 238, 240, 0.10),
+		sel:   s.RGBA(224, 57, 47, 0.14),
+		trkbg: s.RGBA(255, 255, 255, 0.22),
+		tick:  s.Hex("#ffffff"),
 		wm:    0.08,
 	},
 	// 黑金: gold on a warm near-black. Yellow cannot hold a large area — any
@@ -195,10 +196,10 @@ var looks = map[string]look{
 		accent: "#eec257", accentHover: "#f9d26c", accentPressed: "#d6a93c", accentText: "#201705",
 		warning: "#e8894f", danger: "#e8665c", success: "#58c08d",
 		bar: "#262019", stage: "#17130e", colour: true,
-		hair:  ui.RGBA(250, 245, 233, 0.10),
-		sel:   ui.RGBA(238, 194, 87, 0.14),
-		trkbg: ui.RGBA(255, 255, 255, 0.22),
-		tick:  ui.Hex("#ffffff"),
+		hair:  s.RGBA(250, 245, 233, 0.10),
+		sel:   s.RGBA(238, 194, 87, 0.14),
+		trkbg: s.RGBA(255, 255, 255, 0.22),
+		tick:  s.Hex("#ffffff"),
 		wm:    0.08,
 	},
 	// 松石: 松石绿 on deep jade. Green tolerates the most chroma of the three,
@@ -209,10 +210,10 @@ var looks = map[string]look{
 		accent: "#3ecfa0", accentHover: "#55dfb0", accentPressed: "#2fb287", accentText: "#04231a",
 		warning: "#dfa94a", danger: "#e8837c", success: "#3ecfa0",
 		bar: "#114034", stage: "#081a14", colour: true,
-		hair:  ui.RGBA(240, 248, 245, 0.10),
-		sel:   ui.RGBA(62, 207, 160, 0.14),
-		trkbg: ui.RGBA(255, 255, 255, 0.22),
-		tick:  ui.Hex("#ffffff"),
+		hair:  s.RGBA(240, 248, 245, 0.10),
+		sel:   s.RGBA(62, 207, 160, 0.14),
+		trkbg: s.RGBA(255, 255, 255, 0.22),
+		tick:  s.Hex("#ffffff"),
 		wm:    0.08,
 	},
 	// 漆黑: the first draft's lacquer black — a warm near-black body with
@@ -225,10 +226,10 @@ var looks = map[string]look{
 		accent: "#e8bd5f", accentHover: "#f6dc9a", accentPressed: "#d6a93c", accentText: "#201705",
 		warning: "#e8b44f", danger: "#e8665c", success: "#58c08d",
 		stage: "#070503", colour: true,
-		hair:  ui.RGBA(232, 189, 95, 0.16),
-		sel:   ui.RGBA(232, 189, 95, 0.10),
-		trkbg: ui.RGBA(232, 189, 95, 0.20),
-		tick:  ui.Hex("#f6dc9a"),
+		hair:  s.RGBA(232, 189, 95, 0.16),
+		sel:   s.RGBA(232, 189, 95, 0.10),
+		trkbg: s.RGBA(232, 189, 95, 0.20),
+		tick:  s.Hex("#f6dc9a"),
 		wm:    0.08,
 	},
 	// 纸面: the first draft's paper — a warm cream window with bronze
@@ -241,10 +242,10 @@ var looks = map[string]look{
 		accent: "#a9762a", accentHover: "#b9822e", accentPressed: "#8a5f1f", accentText: "#201509",
 		warning: "#a8710f", danger: "#c0392b", success: "#2f7d4f",
 		stage: "#e6dcc6",
-		hair:  ui.RGBA(42, 30, 16, 0.16),
-		sel:   ui.RGBA(169, 118, 42, 0.12),
-		trkbg: ui.RGBA(42, 30, 16, 0.18),
-		tick:  ui.Hex("#7a5518"),
+		hair:  s.RGBA(42, 30, 16, 0.16),
+		sel:   s.RGBA(169, 118, 42, 0.12),
+		trkbg: s.RGBA(42, 30, 16, 0.18),
+		tick:  s.Hex("#7a5518"),
 		wm:    0.09,
 		light: true,
 	},
@@ -257,14 +258,14 @@ var looks = map[string]look{
 // already is. 播放模式 and 全屏 drop the chrome, so they drop the room with it.
 //
 // Nothing that carries a picture ever uses this: see cellBed.
-func (a *App) stageFill() ui.Color {
+func (a *App) stageFill() s.Color {
 	if a.bareMode || a.gridFullScreen {
-		return ui.Hex("#000000")
+		return s.Hex("#000000")
 	}
 	if l := lookFor(a.effectiveMode()); l.stage != "" {
-		return ui.Hex(l.stage)
+		return s.Hex(l.stage)
 	}
-	return ui.Hex("#000000")
+	return s.Hex("#000000")
 }
 
 // cellBed is the fill behind one window. A live picture keeps black in every
@@ -272,9 +273,9 @@ func (a *App) stageFill() ui.Color {
 // only a slot with nothing to show wears the skin's stage. The same colour backs
 // the cell's outer box, because ui.Video handles a picture's aspect ratio inside
 // its own element: leaving that box paper would put a pale bar around the film.
-func (a *App) cellBed(cell *playerCell) ui.Color {
+func (a *App) cellBed(cell *playerCell) s.Color {
 	if cell.state == cellPlaying && cell.video != nil {
-		return ui.Hex("#000000")
+		return s.Hex("#000000")
 	}
 	return a.stageFill()
 }
@@ -296,23 +297,23 @@ func (a *App) cellShowsPicture(cell *playerCell) bool {
 // The two sets collapse into one on the dark and colour looks, where the stage
 // is already dark.
 type stageInks struct {
-	ink, muted, dim, success, warning, danger ui.Color
-	glass, hair, shadow                       ui.Color
+	ink, muted, dim, success, warning, danger s.Color
+	glass, hair, shadow                       s.Color
 }
 
-func (a *App) inkSet(c *ui.Context, cell *playerCell) stageInks {
-	p := colors(c)
+func (a *App) inkSet(cell *playerCell) stageInks {
+	p := colors()
 	if a.cellShowsPicture(cell) {
 		return stageInks{
 			ink: p.stageInk, muted: p.stageMuted, dim: p.stageDim,
 			success: p.stageSuccess, warning: p.stageWarning, danger: p.stageDanger,
-			glass: p.glass, hair: c.Theme().Border, shadow: ui.RGBA(0, 0, 0, 0.5),
+			glass: p.glass, hair: s.Palette.Border, shadow: s.RGBA(0, 0, 0, 0.5),
 		}
 	}
 	return stageInks{
 		ink: p.emptyInk, muted: p.emptyMuted, dim: p.emptyDim,
 		success: p.emptySuccess, warning: p.emptyWarn, danger: p.emptyDanger,
-		glass: p.emptyGlass, hair: c.Theme().Border, shadow: ui.RGBA(0, 0, 0, 0.16),
+		glass: p.emptyGlass, hair: s.Palette.Border, shadow: s.RGBA(0, 0, 0, 0.16),
 	}
 }
 
@@ -323,9 +324,8 @@ func (a *App) inkSet(c *ui.Context, cell *playerCell) stageInks {
 // hair survives only for the play list's counter rule. The prototype keeps the
 // foot on the panel surface in every appearance; only the title strip takes the
 // frame colour, so the bottom stays as quiet as the wall above it.
-func (a *App) footChrome(c *ui.Context) (fill, hair ui.Color) {
-	t := c.Theme()
-	return t.Surface, t.Border
+func (a *App) footChrome() (fill, hair s.Color) {
+	return s.Palette.Surface, s.Palette.Border
 }
 
 // normalTheme canonicalizes a stored appearance name. The retired light/dark pair
@@ -361,24 +361,24 @@ func themeFor(mode string) *ui.Theme {
 	} else {
 		t = ui.DarkTheme()
 	}
-	t.Background = ui.Hex(l.bg)
-	t.Surface = ui.Hex(l.surface)
-	t.SurfaceHover = ui.Hex(l.surfaceHover)
-	t.SurfacePressed = ui.Hex(l.surfacePressed)
-	t.Text = ui.Hex(l.text)
-	t.TextMuted = ui.Hex(l.textMuted)
-	t.Accent = ui.Hex(l.accent)
-	t.AccentHover = ui.Hex(l.accentHover)
-	t.AccentPressed = ui.Hex(l.accentPressed)
-	t.AccentText = ui.Hex(l.accentText)
-	t.InactiveAccent = ui.Hex(l.accent)
-	t.Danger = ui.Hex(l.danger)
-	t.Warning = ui.Hex(l.warning)
-	t.Success = ui.Hex(l.success)
+	t.Background = s.Hex(l.bg)
+	t.Surface = s.Hex(l.surface)
+	t.SurfaceHover = s.Hex(l.surfaceHover)
+	t.SurfacePressed = s.Hex(l.surfacePressed)
+	t.Text = s.Hex(l.text)
+	t.TextMuted = s.Hex(l.textMuted)
+	t.Accent = s.Hex(l.accent)
+	t.AccentHover = s.Hex(l.accentHover)
+	t.AccentPressed = s.Hex(l.accentPressed)
+	t.AccentText = s.Hex(l.accentText)
+	t.InactiveAccent = s.Hex(l.accent)
+	t.Danger = s.Hex(l.danger)
+	t.Warning = s.Hex(l.warning)
+	t.Success = s.Hex(l.success)
 	t.Selection = l.sel
-	t.Focus = ui.Hex(l.accent)
-	t.Inverse = ui.Hex(l.text)
-	t.InverseText = ui.Hex(l.bg)
+	t.Focus = s.Hex(l.accent)
+	t.Inverse = s.Hex(l.text)
+	t.InverseText = s.Hex(l.bg)
 	t.Scrollbar = l.trkbg
 	// The appearance is allowed to breathe: IINA's panels and controls are
 	// rounded, and both forms keep that look.
@@ -410,113 +410,114 @@ func (a *App) WindowBackground() string {
 // ui.Theme: badge tints, bar tracks and the video surfaces. The pictures always
 // sit on a true black stage, as the prototype keeps it.
 type palette struct {
-	ink         ui.Color
-	soft        ui.Color
-	success     ui.Color
-	successBg   ui.Color
-	warning     ui.Color
-	warningBg   ui.Color
-	danger      ui.Color
-	dangerBg    ui.Color
-	neutralBg   ui.Color
-	neutralInk  ui.Color
-	surface2    ui.Color
-	track       ui.Color
-	dotOff      ui.Color
-	activeCell  ui.Color
-	liveTag     ui.Color
-	placeholder ui.Color
+	ink         s.Color
+	soft        s.Color
+	success     s.Color
+	successBg   s.Color
+	warning     s.Color
+	warningBg   s.Color
+	danger      s.Color
+	dangerBg    s.Color
+	neutralBg   s.Color
+	neutralInk  s.Color
+	surface2    s.Color
+	track       s.Color
+	dotOff      s.Color
+	activeCell  s.Color
+	liveTag     s.Color
+	placeholder s.Color
 	// Everything painted over a picture — cell names, the transport's figures,
 	// the floating switches — sits on black in every appearance, so it cannot
 	// borrow the panel inks: 浅色's dark text would vanish, and the neutral
 	// blue-greys the player used to hard-code read as foreign parts under 朱漆
 	// and 黑金. These carry the skin's own light inks instead.
-	stageInk     ui.Color
-	stageMuted   ui.Color
-	stageDim     ui.Color
-	stageSuccess ui.Color
-	stageWarning ui.Color
-	stageDanger  ui.Color
+	stageInk     s.Color
+	stageMuted   s.Color
+	stageDim     s.Color
+	stageSuccess s.Color
+	stageWarning s.Color
+	stageDanger  s.Color
 	// glass is the dark chrome that floats over the picture: the transport
 	// capsule, the per-window switches. It takes the skin's canvas so the chrome
 	// belongs to the same family as the panels behind it.
-	glass ui.Color
+	glass s.Color
 	// The empty stage is not always black — 浅色 lays paper down — so the inks
 	// that sit on an empty slot cannot be the ones that sit on a picture. These
 	// are the same roles for that paper: dark marks, and a pane of white for the
 	// transport instead of a pane of night. A slot showing a picture, a snapshot
 	// included, keeps the stage inks above.
-	emptyInk     ui.Color
-	emptyMuted   ui.Color
-	emptyDim     ui.Color
-	emptyGlass   ui.Color
-	emptyWarn    ui.Color
-	emptyDanger  ui.Color
-	emptySuccess ui.Color
+	emptyInk     s.Color
+	emptyMuted   s.Color
+	emptyDim     s.Color
+	emptyGlass   s.Color
+	emptyWarn    s.Color
+	emptyDanger  s.Color
+	emptySuccess s.Color
 	// wash is the accent at reading weight: the fill a selected row or an open
 	// tab wears. A selection that fills with a solid hue is a block of paint;
 	// the same hue at 14% is a light behind the text, which is how the system
 	// selection reads on a dark canvas.
-	wash ui.Color
+	wash s.Color
 }
 
-func colors(c *ui.Context) palette {
+func colors() palette {
+	c := ui.Current()
 	t := c.Theme()
 	p := palette{
-		ink:         t.Accent,
-		soft:        t.Selection,
-		success:     t.Success,
-		warning:     t.Warning,
-		danger:      t.Danger,
-		neutralBg:   t.SurfacePressed,
-		neutralInk:  t.TextMuted,
-		surface2:    t.SurfaceHover,
-		track:       t.Scrollbar,
-		dotOff:      t.SurfacePressed,
-		activeCell:  t.Accent,
-		liveTag:     t.Danger,
-		placeholder: t.TextMuted.Alpha(0.78),
-		wash:        t.Selection,
+		ink:         s.Palette.Accent,
+		soft:        s.Palette.Selection,
+		success:     s.Palette.Success,
+		warning:     s.Palette.Warning,
+		danger:      s.Palette.Danger,
+		neutralBg:   s.Palette.SurfacePressed,
+		neutralInk:  s.Palette.TextMuted,
+		surface2:    s.Palette.SurfaceHover,
+		track:       s.Palette.Scrollbar,
+		dotOff:      s.Palette.SurfacePressed,
+		activeCell:  s.Palette.Accent,
+		liveTag:     s.Palette.Danger,
+		placeholder: s.Palette.TextMuted.Alpha(0.78),
+		wash:        s.Palette.Selection,
 	}
 	if t.Dark {
-		p.successBg = ui.Hex("#12291d")
-		p.warningBg = ui.Hex("#2b2213")
-		p.dangerBg = ui.Hex("#311821")
-		p.stageInk = t.Text
-		p.stageMuted = t.TextMuted
-		p.stageDim = t.TextMuted.Alpha(0.62)
-		p.stageSuccess = t.Success
-		p.stageWarning = t.Warning
-		p.stageDanger = t.Danger
+		p.successBg = s.Hex("#12291d")
+		p.warningBg = s.Hex("#2b2213")
+		p.dangerBg = s.Hex("#311821")
+		p.stageInk = s.Palette.Text
+		p.stageMuted = s.Palette.TextMuted
+		p.stageDim = s.Palette.TextMuted.Alpha(0.62)
+		p.stageSuccess = s.Palette.Success
+		p.stageWarning = s.Palette.Warning
+		p.stageDanger = s.Palette.Danger
 		// The glass takes the panel surface, as the prototype's --mglass does, so
 		// the capsule belongs to the same family as the chrome behind it.
-		p.glass = t.Surface.Alpha(0.82)
+		p.glass = s.Palette.Surface.Alpha(0.82)
 		p.emptyInk, p.emptyMuted, p.emptyDim = p.stageInk, p.stageMuted, p.stageDim
 		p.emptyGlass, p.emptyWarn, p.emptyDanger = p.glass, p.stageWarning, p.stageDanger
 		p.emptySuccess = p.stageSuccess
 		return p
 	}
-	p.successBg = ui.Hex("#e9f7ef")
-	p.warningBg = ui.Hex("#fcf4e8")
-	p.dangerBg = ui.Hex("#fcebed")
+	p.successBg = s.Hex("#e9f7ef")
+	p.warningBg = s.Hex("#fcf4e8")
+	p.dangerBg = s.Hex("#fcebed")
 	// The light looks float a pane of their own surface over the picture — cream
 	// on 纸面, white on 浅色 — with the window's dark inks on it, exactly as the
 	// prototype's light dock reads over a film.
-	p.stageInk = t.Text
-	p.stageMuted = t.TextMuted
-	p.stageDim = t.TextMuted.Alpha(0.62)
-	p.stageSuccess = t.Success
-	p.stageWarning = t.Warning
-	p.stageDanger = t.Danger
-	p.glass = t.Surface.Alpha(0.90)
+	p.stageInk = s.Palette.Text
+	p.stageMuted = s.Palette.TextMuted
+	p.stageDim = s.Palette.TextMuted.Alpha(0.62)
+	p.stageSuccess = s.Palette.Success
+	p.stageWarning = s.Palette.Warning
+	p.stageDanger = s.Palette.Danger
+	p.glass = s.Palette.Surface.Alpha(0.90)
 	// The empty slot is paper here, so its marks are ink and its transport is a
 	// pane of the surface rather than a pane of night.
-	p.emptyInk = t.Text
-	p.emptyMuted = t.TextMuted
-	p.emptyDim = t.TextMuted.Alpha(0.62)
-	p.emptyGlass = t.Surface.Alpha(0.94)
-	p.emptyWarn = t.Warning
-	p.emptyDanger = t.Danger
-	p.emptySuccess = t.Success
+	p.emptyInk = s.Palette.Text
+	p.emptyMuted = s.Palette.TextMuted
+	p.emptyDim = s.Palette.TextMuted.Alpha(0.62)
+	p.emptyGlass = s.Palette.Surface.Alpha(0.94)
+	p.emptyWarn = s.Palette.Warning
+	p.emptyDanger = s.Palette.Danger
+	p.emptySuccess = s.Palette.Success
 	return p
 }

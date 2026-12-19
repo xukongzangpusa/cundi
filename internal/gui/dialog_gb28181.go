@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/data"
@@ -79,48 +80,51 @@ func (a *App) closeGB28181Stream() {
 
 // gbStreamView is the form: four device fields, the media transport, and the two
 // receive fields whose port 0 means "let the system choose".
-func (a *App) gbStreamView(c *ui.Context) {
+func (a *App) gbStreamView() {
 	st := &a.gb
-	t := c.Theme()
-	dialogCard(c, a.closeGB28181Stream, 540, func() {
-		ui.Column(c).Children(func() {
-			dialogHeader(c, T("gb.title"), T("gb.subtitle"), 540, a.closeGB28181Stream)
-			ui.Column(c).Padding(14, 16).Gap(10).Children(func() {
-				dialogField(c, T("gb.deviceIp"), func() {
-					dialogInput(c, &st.deviceIP, T("gb.deviceIpExample"), a.applyGB28181Stream)
+
+	dialogCard(a.closeGB28181Stream, 540, func() {
+		ui.Column().Children(func() {
+			dialogHeader(T("gb.title"), T("gb.subtitle"), 540, a.closeGB28181Stream)
+			ui.Column().Style(style.Padding(14, 16), style.Gap(10)).Children(func() {
+				dialogField(T("gb.deviceIp"), func() {
+					dialogInput(&st.deviceIP, T("gb.deviceIpExample"), a.applyGB28181Stream)
 				})
-				dialogField(c, T("gb.devicePort"), func() {
-					dialogInput(c, &st.devicePort, T("gb.devicePortExample"), a.applyGB28181Stream)
+				dialogField(T("gb.devicePort"), func() {
+					dialogInput(&st.devicePort, T("gb.devicePortExample"), a.applyGB28181Stream)
 				})
-				dialogField(c, T("gb.deviceId"), func() {
-					dialogInput(c, &st.deviceID, T("gb.idExample"), a.applyGB28181Stream)
+				dialogField(T("gb.deviceId"), func() {
+					dialogInput(&st.deviceID, T("gb.idExample"), a.applyGB28181Stream)
 				})
-				dialogField(c, T("gb.channelId"), func() {
-					dialogInput(c, &st.channelID, T("gb.idExample"), a.applyGB28181Stream)
+				dialogField(T("gb.channelId"), func() {
+					dialogInput(&st.channelID, T("gb.idExample"), a.applyGB28181Stream)
 				})
 				// The two drop-downs sit under their labels, as 打开网络流 lays out
 				// its group choice: a select beside a fixed-width label is wider than
 				// the row and draws outside the card.
-				fieldLabel(c, T("gb.transport"))
-				compactSelect(c, &st.transport, []string{"UDP", "TCP"}, 120)
-				fieldLabel(c, T("gb.recvIp"))
+				fieldLabel(T("gb.transport"))
+				compactSelect(&st.transport, []string{"UDP", "TCP"}, 120)
+				fieldLabel(T("gb.recvIp"))
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if len(st.recvIPs) == 0 {
-					ui.Text(c, T("gb.noRecvIp")).FontSize(11.5).TextColor(colors(c).danger)
+					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(T("gb.noRecvIp")).Style(style.FontSize(11.5), style.TextColor(colors().danger))
 				} else {
-					compactSelect(c, &st.recvIP, st.recvIPs, 220)
+					compactSelect(&st.recvIP, st.recvIPs, 220)
 				}
-				dialogField(c, T("gb.recvPort"), func() {
-					dialogInput(c, &st.recvPort, "0", a.applyGB28181Stream)
+				dialogField(T("gb.recvPort"), func() {
+					dialogInput(&st.recvPort, "0", a.applyGB28181Stream)
 				})
-				ui.Text(c, T("gb.recvPortHint")).FontSize(11).TextColor(t.TextMuted).
-					Width(500).Wrap()
+				ui.Text(T("gb.recvPortHint")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Width(500))
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if st.err != "" {
-					ui.Text(c, st.err).FontSize(12).TextColor(colors(c).danger).Wrap()
+					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(st.err).Style(style.FontSize(12), style.TextColor(colors().danger))
 				}
 			})
-			dialogFooter(c, func() {
-				dialogButton(c, T("common.cancel"), a.closeGB28181Stream)
-				dialogPrimaryButton(c, T("common.play"), a.applyGB28181Stream)
+			dialogFooter(func() {
+				dialogButton(T("common.cancel"), a.closeGB28181Stream)
+				dialogPrimaryButton(T("common.play"), a.applyGB28181Stream)
 			})
 		})
 	})

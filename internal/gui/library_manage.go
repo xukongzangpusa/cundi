@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/data"
@@ -56,12 +57,14 @@ func (a *App) noteManageSearch() {
 	a.invalidate()
 }
 
-func (a *App) flushManageSearch(c *ui.Context) {
+func (a *App) flushManageSearch() {
+	c := ui.Current()
 	st := &a.lib
 	if st.manageSearchAt.IsZero() {
 		return
 	}
 	if d := time.Until(st.manageSearchAt); d > 0 {
+		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 		c.After(d)
 		return
 	}
@@ -121,38 +124,38 @@ func (a *App) reloadManage() {
 	st.manageMember = member
 }
 
-func (a *App) manageGroupsPane(c *ui.Context) {
+func (a *App) manageGroupsPane() {
 	st := &a.lib
-	t := c.Theme()
+
 	g := a.groupByID(st.manageGroup)
 	all := g == nil || g.System
-	ui.Column(c).FillHeight().Children(func() {
-		ui.Row(c).Height(22).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, T("library.group")).FontSize(11.5).TextColor(t.TextMuted)
-			ui.Spacer(c)
-			a.gmIcon(c, "plus", T("library.newGroup"), false, false, func() {
+	ui.Column().Style(style.Height(style.Fill)).Children(func() {
+		ui.Row().Style(style.Height(22), style.Width(style.Fill), style.Gap(4), style.Align(style.Center)).Children(func() {
+			ui.Text(T("library.group")).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted))
+			ui.Spacer()
+			a.gmIcon("plus", T("library.newGroup"), false, false, func() {
 				a.openGroupEditorInManage("", "", false)
 			})
-			a.gmIcon(c, "edit", T("library.renameGroup"), false, all, func() {
+			a.gmIcon("edit", T("library.renameGroup"), false, all, func() {
 				if g != nil && !g.System {
 					st.manageRenaming = g.ID
 					st.manageRename = g.Name
 				}
 			})
-			a.gmIcon(c, "trash", T("library.deleteGroup"), true, all, func() {
+			a.gmIcon("trash", T("library.deleteGroup"), true, all, func() {
 				if g != nil && !g.System {
 					a.askDeleteGroupInManage(g.ID)
 				}
 			})
 		})
-		ui.Box(c).Height(6)
-		ui.Box(c).Grow(1).FillWidth().Border(1, t.Border).Radius(2).
-			Background(t.Background).Clip().Children(func() {
-			ui.Scroll(c).Fill().FillWidth().Children(func() {
-				ui.Column(c).Padding(2, 0).Children(func() {
-					a.manageAllRow(c)
+		ui.Box().Style(style.Height(6))
+		ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(2), style.Background(style.Palette.
+			Background), style.Overflow(style.Clip)).Children(func() {
+			ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				ui.Column().Style(style.Padding(2, 0)).Children(func() {
+					a.manageAllRow()
 					for _, g := range a.customGroups() {
-						a.manageGroupRow(c, g)
+						a.manageGroupRow(g)
 					}
 				})
 			})
@@ -161,38 +164,43 @@ func (a *App) manageGroupsPane(c *ui.Context) {
 }
 
 // gmIcon is the small hairline icon button of the manage dialog's group head.
-func (a *App) gmIcon(c *ui.Context, name, tip string, danger, disabled bool, fn func()) {
-	t := c.Theme()
-	ink := t.TextMuted
-	e := ui.ButtonBase(c).Size(22, 22).Center().Radius(2).Border(1, t.Border).Tooltip(tip)
+func (a *App) gmIcon(name, tip string, danger, disabled bool, fn func()) {
+	ink := style.Palette.TextMuted
+	e := ui.ButtonBase().Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center), style.Radius(2), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Tooltip(tip)
 	if disabled {
-		e = e.Disabled(true).Opacity(0.35)
+		// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
+		e = e.Disabled(true).Style(ui.LiveOpacity(0.35))
 	} else {
-		e = e.Cursor(ui.CursorPointer).OnClick(fn)
+		// TODO(mygo 1.0): .Cursor is an attribute now: put s.Cursor(…) in the element's Style, given a signal or a function of the state
+		e = e.Cursor(style.CursorPointer).OnClick(fn)
+		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 		if e.Hovered() {
-			e = e.Background(t.SurfaceHover)
+			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+			e = e.Background(style.Palette.SurfaceHover)
 			if danger {
-				ink = colors(c).danger
+				ink = colors().danger
 			} else {
-				ink = t.Accent
+				ink = style.Palette.Accent
 			}
 		}
 	}
-	e.Children(func() { icon(c, name, 12, ink) })
+	e.Children(func() { icon(name, 12, ink) })
 }
 
-func (a *App) manageAllRow(c *ui.Context) {
+func (a *App) manageAllRow() {
 	st := &a.lib
-	t := c.Theme()
-	p := colors(c)
+
+	p := colors()
 	selected := st.manageGroup == ""
-	ink := t.TextMuted
-	row := ui.Row(c).FillWidth().Height(23).Padding(0, 8).Gap(8).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer)
+	ink := style.Palette.TextMuted
+	row := ui.Row().Style(style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer))
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	if selected {
-		row, ink = row.Background(p.wash), t.Text
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		row, ink = row.Background(p.wash), style.Palette.Text
 	} else if row.Hovered() {
-		row = row.Background(t.SurfaceHover)
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		row = row.Background(style.Palette.SurfaceHover)
 	}
 	row.OnClick(func() {
 		st.manageGroup = ""
@@ -200,21 +208,24 @@ func (a *App) manageAllRow(c *ui.Context) {
 		a.reloadManage()
 	})
 	row.Children(func() {
-		ui.Text(c, T("manage.allSources")).FontSize(12).TextColor(ink).Grow(1).SingleLine().Ellipsis("…")
-		ui.Textf(c, "%d", st.counts[data.GroupAllID]).FontSize(10.5).TextColor(t.TextMuted)
+		ui.Text(T("manage.allSources")).Style(style.FontSize(12), style.TextColor(ink), style.Grow(1), style.SingleLine(true), style.Ellipsis("…"))
+		ui.Textf("%d", st.counts[data.GroupAllID]).Style(style.FontSize(10.5), style.TextColor(style.Palette.TextMuted))
 	})
 }
 
-func (a *App) manageGroupRow(c *ui.Context, g data.MediaGroup) {
+func (a *App) manageGroupRow(g data.MediaGroup) {
 	st := &a.lib
-	t := c.Theme()
-	p := colors(c)
+
+	p := colors()
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if st.manageRenaming == g.ID {
-		ui.Row(c).FillWidth().Height(23).Padding(0, 2).Gap(2).AlignItems(ui.Center).Children(func() {
-			ui.TextInputBase(c, &st.manageRename).FillWidth().FontSize(12).
-				OnSubmit(func() { a.renameManagedGroup(g.ID) })
-			actionIcon(c, "check", T("manage.saveName"), actPlain, false, func() { a.renameManagedGroup(g.ID) })
-			actionIcon(c, "close", T("common.cancel"), actPlain, false, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(23), style.Padding(0, 2), style.Gap(2), style.Align(style.Center)).Children(func() {
+			// TODO(mygo 1.0): ui.TextInputBase takes a signal in 1.0, not a pointer: keep st.manageRename in a *ui.Signal and pass it
+			ui.TextInputBase(&st.manageRename).
+				OnSubmit(func() { a.renameManagedGroup(g.ID) }).Style(style.Width(style.Fill), style.FontSize(12))
+
+			actionIcon("check", T("manage.saveName"), actPlain, false, func() { a.renameManagedGroup(g.ID) })
+			actionIcon("close", T("common.cancel"), actPlain, false, func() {
 				st.manageRenaming = ""
 				st.manageRename = ""
 			})
@@ -222,13 +233,15 @@ func (a *App) manageGroupRow(c *ui.Context, g data.MediaGroup) {
 		return
 	}
 	selected := st.manageGroup == g.ID
-	ink := t.TextMuted
-	row := ui.Row(c).FillWidth().Height(23).Padding(0, 8).Gap(8).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer)
+	ink := style.Palette.TextMuted
+	row := ui.Row().Style(style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer))
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	if selected {
-		row, ink = row.Background(p.wash), t.Text
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		row, ink = row.Background(p.wash), style.Palette.Text
 	} else if row.Hovered() {
-		row = row.Background(t.SurfaceHover)
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		row = row.Background(style.Palette.SurfaceHover)
 	}
 	row.OnClick(func() {
 		st.manageGroup = g.ID
@@ -236,8 +249,8 @@ func (a *App) manageGroupRow(c *ui.Context, g data.MediaGroup) {
 		a.reloadManage()
 	})
 	row.Children(func() {
-		ui.Text(c, groupName(g)).FontSize(12).TextColor(ink).Grow(1).SingleLine().Ellipsis("…")
-		ui.Textf(c, "%d", st.counts[g.ID]).FontSize(10.5).TextColor(t.TextMuted)
+		ui.Text(groupName(g)).Style(style.FontSize(12), style.TextColor(ink), style.Grow(1), style.SingleLine(true), style.Ellipsis("…"))
+		ui.Textf("%d", st.counts[g.ID]).Style(style.FontSize(10.5), style.TextColor(style.Palette.TextMuted))
 	})
 }
 
@@ -251,42 +264,42 @@ func (a *App) renameManagedGroup(id string) {
 	a.afterLibraryChange()
 }
 
-func (a *App) manageSourcesPane(c *ui.Context) {
+func (a *App) manageSourcesPane() {
 	st := &a.lib
-	t := c.Theme()
+
 	head := T("manage.allVideosPrefix") + strconv.FormatInt(st.counts[data.GroupAllID], 10) + T("frag.readOnlySuffix")
 	if g := a.groupByID(st.manageGroup); g != nil && !g.System {
 		head = T("manage.checkToJoinPrefix") + g.Name + T("frag.rq")
 	}
-	ui.Column(c).FillHeight().MinWidth(0).Children(func() {
-		ui.Row(c).Height(26).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, head).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-			searchInput(c, &st.manageKeyword, T("library.search"), a.noteManageSearch)
-			ui.Button(c, T("manage.addSource")).Height(24).Padding(0, 10).Radius(2).FontSize(12).
-				Cursor(ui.CursorPointer).OnClick(func() { a.openSourceEditorInManage("") })
+	ui.Column().Style(style.Height(style.Fill), style.MinWidth(0)).Children(func() {
+		ui.Row().Style(style.Height(26), style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Text(head).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			searchInput(&st.manageKeyword, T("library.search"), a.noteManageSearch)
+			ui.Button(T("manage.addSource")).Style(style.Height(24), style.Padding(0, 10), style.Radius(2), style.FontSize(12), style.Cursor(style.CursorPointer)).OnClick(func() { a.openSourceEditorInManage("") })
 		})
-		ui.Box(c).Height(6)
-		ui.Box(c).Grow(1).FillWidth().Border(1, t.Border).Radius(2).
-			Background(t.Background).Clip().Children(func() {
-			ui.Scroll(c).Fill().FillWidth().Children(func() {
-				ui.Column(c).Padding(2, 2).Children(func() {
+		ui.Box().Style(style.Height(6))
+		ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(2), style.Background(style.Palette.
+			Background), style.Overflow(style.Clip)).Children(func() {
+			ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				ui.Column().Style(style.Padding(2, 2)).Children(func() {
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if len(st.manageRows) == 0 {
 						empty := T("manage.noSources")
 						if st.manageKeyword != "" {
 							empty = T("manage.noMatch")
 						}
-						ui.Row(c).FillWidth().Padding(18, 10).Justify(ui.Center).Children(func() {
-							ui.Text(c, empty).FontSize(11.5).TextColor(t.TextMuted)
+						ui.Row().Style(style.Width(style.Fill), style.Padding(18, 10), style.Justify(style.Center)).Children(func() {
+							ui.Text(empty).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted))
 						})
 						return
 					}
 					for _, s := range st.manageRows {
-						a.manageSourceRow(c, s)
+						a.manageSourceRow(s)
 					}
 				})
 			})
 		})
-		a.pager(c, st.manageTotal, st.managePage+1, st.manageSize, managePageSizes,
+		a.pager(st.manageTotal, st.managePage+1, st.manageSize, managePageSizes,
 			func(page int) {
 				st.managePage = page - 1
 				a.reloadManage()
@@ -300,17 +313,22 @@ func (a *App) manageSourcesPane(c *ui.Context) {
 	})
 }
 
-func (a *App) manageSourceRow(c *ui.Context, s data.MediaSource) {
+func (a *App) manageSourceRow(s data.MediaSource) {
 	st := &a.lib
-	t := c.Theme()
-	row := ui.Row(c).FillWidth().Height(23).Padding(0, 8).Gap(8).AlignItems(ui.Center)
+
+	row := ui.Row().Style(style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(8), style.Align(style.Center))
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	if row.Hovered() {
-		row = row.Background(t.SurfaceHover)
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		row = row.Background(style.Palette.SurfaceHover)
 	}
 	row.Children(func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if st.manageGroup != "" {
 			checked := st.manageMember[s.ID]
-			if ui.Checkbox(c, &checked, "").Cursor(ui.CursorPointer).Changed() {
+			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep checked in a *ui.Signal and pass it
+			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+			if ui.Checkbox(&checked, "").Style(style.Cursor(style.CursorPointer)).Changed() {
 				ctx := context.Background()
 				if checked {
 					if err := a.lib.lib.AppendToGroup(ctx, st.manageGroup, s.ID); err != nil {
@@ -326,16 +344,15 @@ func (a *App) manageSourceRow(c *ui.Context, s data.MediaSource) {
 				a.afterLibraryChange()
 			}
 		}
-		ui.Text(c, s.Name).FontSize(12).TextColor(t.Text).
-			MaxWidthPercent(34).SingleLine().Ellipsis("…")
-		ui.Text(c, sourceAddress(s)).FontSize(11).TextColor(t.TextMuted).
-			Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-		a.gmMini(c, T("common.edit"), false, func() { a.openSourceEditorInManage(s.ID) })
-		a.gmMini(c, T("manage.copy"), false, func() { a.beginTransferInManage(s.ID, true) })
+		ui.Text(s.Name).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.MaxWidth(style.Percent(
+			34)), style.SingleLine(true), style.Ellipsis("…"))
+		ui.Text(sourceAddress(s)).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+		a.gmMini(T("common.edit"), false, func() { a.openSourceEditorInManage(s.ID) })
+		a.gmMini(T("manage.copy"), false, func() { a.beginTransferInManage(s.ID, true) })
 		if a.manageGroupMovable(st.manageGroup) {
-			a.gmMini(c, T("manage.move"), false, func() { a.beginTransferInManage(s.ID, false) })
+			a.gmMini(T("manage.move"), false, func() { a.beginTransferInManage(s.ID, false) })
 		}
-		a.gmMini(c, T("common.delete"), true, func() { a.askDeleteSourceInManage(s.ID) })
+		a.gmMini(T("common.delete"), true, func() { a.askDeleteSourceInManage(s.ID) })
 	})
 }
 
@@ -390,12 +407,12 @@ func (a *App) confirmTransferInManage() {
 // can move to, and the usual 取消/确定 pair. The current group is left out:
 // copying into it changes nothing, and moving out of and back into it is a
 // no-op.
-func (a *App) manageTransferView(c *ui.Context) {
+func (a *App) manageTransferView() {
 	st := &a.lib
 	if st.manageTransferID == "" {
 		return
 	}
-	t := c.Theme()
+
 	title := T("manage.moveToTitle")
 	if st.manageTransferCopy {
 		title = T("manage.copyToTitle")
@@ -424,15 +441,16 @@ func (a *App) manageTransferView(c *ui.Context) {
 		}
 	}
 	closeFn := a.closeManageTransfer
-	dialogCard(c, closeFn, 360, func() {
-		ui.Column(c).FillWidth().Children(func() {
-			dialogHeader(c, title, src.Name, 360, closeFn)
-			ui.Column(c).FillWidth().Padding(14, 16).Gap(6).Children(func() {
-				fieldLabel(c, T("library.group"))
+	dialogCard(closeFn, 360, func() {
+		ui.Column().Style(style.Width(style.Fill)).Children(func() {
+			dialogHeader(title, src.Name, 360, closeFn)
+			ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16), style.Gap(6)).Children(func() {
+				fieldLabel(T("library.group"))
 				if len(targets) == 0 {
-					ui.Text(c, T("manage.noOtherGroups")).FontSize(11.5).TextColor(t.TextMuted)
+					ui.Text(T("manage.noOtherGroups")).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted))
 				} else {
-					if compactSelect(c, &selected, names, 260).Changed() {
+					// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+					if compactSelect(&selected, names, 260).Changed() {
 						for i, name := range names {
 							if name == selected {
 								st.manageTransferGroup = targets[i].ID
@@ -442,9 +460,9 @@ func (a *App) manageTransferView(c *ui.Context) {
 					}
 				}
 			})
-			dialogFooter(c, func() {
-				dialogButton(c, T("common.cancel"), closeFn)
-				ok := dialogPrimaryButton(c, T("common.ok"), a.confirmTransferInManage)
+			dialogFooter(func() {
+				dialogButton(T("common.cancel"), closeFn)
+				ok := dialogPrimaryButton(T("common.ok"), a.confirmTransferInManage)
 				if len(targets) == 0 {
 					ok = ok.Disabled(true)
 				}
@@ -495,39 +513,39 @@ func (a *App) transferInManage(sourceID, target string) {
 }
 
 // gmMini is the manage dialog's row action: a 19px hairline label.
-func (a *App) gmMini(c *ui.Context, label string, danger bool, fn func()) ui.Element {
-	t := c.Theme()
-	ink := t.TextMuted
-	e := ui.ButtonBase(c).Height(19).Padding(0, 6).Center().Radius(2).Border(1, t.Border).
-		Label(label).Cursor(ui.CursorPointer)
+func (a *App) gmMini(label string, danger bool, fn func()) ui.Element {
+	ink := style.Palette.TextMuted
+	e := ui.ButtonBase().Style(style.Height(19), style.Padding(0, 6), style.Align(style.Center), style.Justify(style.Center), style.Radius(2), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Cursor(style.CursorPointer)).Label(label)
 	e = e.OnClick(fn)
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	if e.Hovered() {
-		e = e.Background(t.SurfaceHover)
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		e = e.Background(style.Palette.SurfaceHover)
 		if danger {
-			ink = colors(c).danger
+			ink = colors().danger
 		} else {
-			ink = t.Accent
+			ink = style.Palette.Accent
 		}
 	}
-	e.Children(func() { ui.Text(c, label).FontSize(10.5).TextColor(ink) })
+	e.Children(func() { ui.Text(label).Style(style.FontSize(10.5), style.TextColor(ink)) })
 	return e
 }
 
 // renderLibraryDialogs draws the dialogs the panel can open. They are built
 // after the wall so an overlay always sits above it. 分组管理 is a peer window
 // now, so it no longer scrims the wall.
-func (a *App) renderLibraryDialogs(c *ui.Context) {
+func (a *App) renderLibraryDialogs() {
 	st := &a.lib
 	if st.lib == nil {
 		return
 	}
 	if st.importOpen {
-		a.importView(c)
+		a.importView()
 	}
 	if st.groupOpen && !st.groupOnPeer {
-		a.groupEditorView(c)
+		a.groupEditorView()
 	}
 	if st.editorOpen && !st.editorOnPeer {
-		a.sourceEditorView(c)
+		a.sourceEditorView()
 	}
 }

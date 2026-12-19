@@ -699,11 +699,13 @@ func (a *App) localPlaying() bool {
 
 // tickLocalPositions writes the place of every playing file about every five
 // seconds, so a crash or a power cut costs at most that much progress.
-func (a *App) tickLocalPositions(c *ui.Context) {
+func (a *App) tickLocalPositions() {
+	c := ui.Current()
 	if !a.localPlaying() {
 		return
 	}
 	if wait := positionSaveEvery - time.Since(a.positionsAt); wait > 0 {
+		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 		c.After(wait)
 		return
 	}
@@ -714,6 +716,7 @@ func (a *App) tickLocalPositions(c *ui.Context) {
 			a.storeLocalPosition(cell)
 		}
 	}
+	// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
 	c.After(positionSaveEvery)
 }
 
