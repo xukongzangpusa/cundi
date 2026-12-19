@@ -116,8 +116,8 @@ has the device connect in (RFC 4571 framed). Closing the window sends BYE.
 - **Receive port 0** lets the system pick a free port; the SDP always announces
   the port actually bound.
 - **The form is remembered.** The device, its IDs and the receive address come
-  back on the next start, whether or not 记住布局与外观 is on, so 播放 invites the
-  same camera again without retyping.
+  back on the next start, whether or not Remember Layout & Appearance is on,
+  so Play invites the same camera again without retyping.
 - **Sessions join the library.** A played session becomes a `GB28181 <channel>`
   row — one double click away next time, no dialog needed.
 - **The picture starts on a key frame.** The held bytes are released only after
@@ -194,7 +194,7 @@ recording's own (`00:03 / 00:11`), and a jump falls back by up to one GOP —
 1–2 s for a typical camera, longer for a device with a long I-frame interval.
 
 A capture has no saved place: positions are not remembered between sessions, and
-从头播放 reopens the file from its first pack.
+Play from Start reopens the file from its first pack.
 
 ### Recording one
 
