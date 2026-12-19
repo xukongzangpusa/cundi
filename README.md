@@ -111,7 +111,7 @@ SSRC, and is retransmitted until the device answers; 200 OK is ACKed and the PS
 stream arrives on the chosen port — over UDP, or over TCP when `a=setup:passive`
 has the device connect in (RFC 4571 framed). Closing the window sends BYE.
 
-![Open GB28181 Stream](docs/images/gb28181-open-en.png)
+![Open GB28181 Stream](doc/images/gb28181-open-en.png)
 
 - **Receive port 0** lets the system pick a free port; the SDP always announces
   the port actually bound.
