@@ -92,14 +92,14 @@ func (a *App) sourceEditorView() {
 	if st.editorID != "" {
 		title = T("library.editSource")
 	}
-	dialogCard(a.closeSourceEditor, 500, func() {
+	a.dialogCard(a.closeSourceEditor, 500, func() {
 		ui.Column().Children(func() {
 			dialogHeader(title, T("library.editHint"), 500, a.closeSourceEditor)
 			ui.Column().Style(style.Padding(14), style.Gap(10)).Children(func() {
 				fieldLabel(T("common.name"))
-				dialogInput(&st.editorName, T("common.nameExample"), a.saveSourceEditor)
+				a.dialogInput(&st.editorName, T("common.nameExample"), a.saveSourceEditor)
 				fieldLabel(T("import.streamUrls"))
-				dialogInput(&st.editorURL,
+				a.dialogInput(&st.editorURL,
 					T("import.urlExample"), a.saveSourceEditor)
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if addr := strings.TrimSpace(st.editorURL); addr != "" {
@@ -138,15 +138,14 @@ func (a *App) sourceEditorView() {
 						break
 					}
 				}
-				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				if compactSelect(&selected, options, 220).Changed() {
+				a.compactSelect(&selected, options, 220, func() {
 					for i, name := range options {
 						if name == selected {
 							st.editorGroup = ids[i]
 							break
 						}
 					}
-				}
+				})
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if st.editorErr != "" {
 					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})

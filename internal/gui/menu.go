@@ -97,8 +97,7 @@ func (a *App) menuBarView() {
 	// strips separate by tone alone — no rule between them; only the title strip
 	// takes the frame colour a dressed look carries.
 	markInk := s.Palette.Text
-	// TODO(mygo 1.0): c.TitleBar() returns a ui.Reader[ui.TitleBar] in 1.0: read it with Get in a binding to follow it
-	bar := c.TitleBar()
+	bar := c.TitleBar().Peek()
 	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 		// TODO(mygo 1.0): .Padding(bar.Right + 8) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		// TODO(mygo 1.0): .Background(a.titleFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -117,43 +116,45 @@ func (a *App) menuBarView() {
 			for i, g := range groups {
 				i, g := i, g
 				active := a.menuOpen == i
-				btn := ui.ButtonBase().Style(s.Height(22), s.Padding(0, 10), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer))
-				// Hover and open wear the same quiet wash; the open menu adds one
-				// accent underline instead of a heavier fill, so the top row never
-				// raises its voice.
-				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-				if active || btn.Hovered() {
-					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-					btn = btn.Background(colors().wash)
+				open := a.menuPopSig(i)
+				if active && !open.Peek() {
+					// The popover was dismissed by a press outside or Escape.
+					a.menuOpen = -1
+					active = false
+				}
+				attrs := []s.Attr{s.Height(22), s.Padding(0, 10), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(colors().wash))}
+				if active {
+					attrs = append(attrs, s.Background(colors().wash))
 				}
 				labelInk := s.Palette.TextMuted
-				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-				if active || btn.Hovered() {
+				if active {
 					labelInk = s.Palette.Text
 				}
+				btn := ui.ButtonBase().Style(attrs...)
 				btn = btn.OnClick(func() {
 					if a.menuOpen == i {
 						a.menuOpen = -1
+						open.Set(false)
 					} else {
+						for j, sig := range a.menuSigs {
+							if j != i {
+								sig.Set(false)
+							}
+						}
 						a.menuOpen = i
+						open.Set(true)
 					}
 					a.invalidate()
 				}).Children(func() {
-					ui.Text(g.label).Style(s.FontSize(12), s.TextColor(labelInk))
+					ui.Text(g.label).Style(s.FontSize(12), s.TextColor(labelInk), s.Hover(s.TextColor(s.Palette.Text)))
 					if active {
-						// TODO(mygo 1.0): .Background(s.Palette.Accent.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Box().Style(s.Position(s.Absolute), s.Left(7), s.Right(7), s.Bottom(1), s.Height(1.5), s.Radius(1), s.Background(s.Palette.
 							Accent.Alpha(0.8))).IgnoreInput(true)
 					}
 				})
-				open := active
-				// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-				ui.PopoverBase(btn, &open, popoverSurface(190, func() {
+				ui.PopoverBase(btn, open, popoverSurface(190, func() {
 					a.menuDrop(g.items)
 				}))
-				if !open && a.menuOpen == i {
-					a.menuOpen = -1
-				}
 			}
 			ui.Spacer().DragWindow()
 		})
@@ -174,22 +175,13 @@ func (a *App) titleFill() s.Color {
 // theme's bare tooltip box. TooltipBase returns the tip rather than the anchor,
 // so this hangs the tip on e and leaves the caller's element untouched.
 func tipChip(anchor ui.Element, text string) {
-	// TODO(mygo 1.0): ui.TooltipBase takes the tip's text in 1.0, which also names the anchor for assistive technology: ui.TooltipBase(anchor, text, fn)
-	ui.TooltipBase(anchor, func(tip ui.Element) {
-		// TODO(mygo 1.0): .Margin is an attribute now: put s.Margin(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .AttachTo is not in 1.0: see docs/ui/migration.md
-		tip.AttachTo(anchor, s.AnchorTop, s.AnchorBottom).Margin(0, 0, 5, 0)
-		// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-		tip.Padding(4, 9).Radius(8).
+	ui.TooltipBase(anchor, text, func(tip ui.Element) {
+		tip.Style(s.Padding(4, 9), s.Radius(8),
 			// The pill takes the skin's own panel instead of a fixed cold grey:
 			// a blue-black chip over a red window reads as a piece of another app.
-			Background(s.Palette.Surface.Alpha(0.97)).
-			Border(1, s.Palette.Border).
-			Shadow(0, 6, 18, 0, s.RGBA(0, 0, 0, 0.5))
+			s.Background(s.Palette.Surface.Alpha(0.97)),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			s.Shadow(s.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: 0, Color: s.RGBA(0, 0, 0, 0.5)}))
 		tip.Children(func() {
 			ui.Text(text).Style(s.FontSize(11), s.TextColor(s.Palette.Text), s.SingleLine(true))
 		})
@@ -201,21 +193,15 @@ func tipChip(anchor ui.Element, text string) {
 // many lines as it takes instead of clipping it: the operator reads the exact
 // address before acting on the row, however long the token is.
 func sourceTip(anchor ui.Element, name, addr string) {
-	// TODO(mygo 1.0): ui.TooltipBase takes the tip's text in 1.0, which also names the anchor for assistive technology: ui.TooltipBase(anchor, text, fn)
-	ui.TooltipBase(anchor, func(tip ui.Element) {
-		// TODO(mygo 1.0): .Margin is an attribute now: put s.Margin(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .AttachTo is not in 1.0: see docs/ui/migration.md
-		tip.AttachTo(anchor, s.AnchorTop, s.AnchorBottom).Margin(0, 0, 5, 0)
-		// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
-		tip.MaxWidth(360).Padding(6, 10).Radius(8).
-			Background(s.Palette.Surface.Alpha(0.97)).
-			Border(1, s.Palette.Border).
-			Shadow(0, 6, 18, 0, s.RGBA(0, 0, 0, 0.5))
+	label := name
+	if label == "" {
+		label = addr
+	}
+	ui.TooltipBase(anchor, label, func(tip ui.Element) {
+		tip.Style(s.MaxWidth(360), s.Padding(6, 10), s.Radius(8),
+			s.Background(s.Palette.Surface.Alpha(0.97)),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			s.Shadow(s.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: 0, Color: s.RGBA(0, 0, 0, 0.5)}))
 		tip.Children(func() {
 			ui.Column().Style(s.Gap(2), s.MaxWidth(340)).Children(func() {
 				if name != "" {
@@ -243,28 +229,19 @@ func (a *App) windowButtons() {
 	shell.Children(func() {
 		ui.Row().Style(s.Gap(2)).Children(func() {
 			btn := func(name, tip string, danger, lit bool, fn func()) ui.Element {
-				e := ui.ButtonBase().Style(s.Width(31), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.Radius(radius), s.Cursor(s.CursorPointer))
-				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-				hovered := e.Hovered()
-				if hovered {
-					bg := hover
-					if danger {
-						// Windows' own close red, so the one destructive control
-						// never takes the skin's accent — 朱漆 would otherwise
-						// paint "close" in the same pigment as everything it marks
-						// as chosen.
-						bg = s.Hex("#c42b1c")
-					}
-					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-					e = e.Background(bg)
+				bg := hover
+				if danger {
+					// Windows' own close red, so the one destructive control
+					// never takes the skin's accent — 朱漆 would otherwise
+					// paint "close" in the same pigment as everything it marks
+					// as chosen.
+					bg = s.Hex("#c42b1c")
 				}
+				e := ui.ButtonBase().Style(s.Width(31), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.Radius(radius), s.Cursor(s.CursorPointer), s.Hover(s.Background(bg)))
 				e = e.OnClick(fn).Children(func() {
 					ink := s.Palette.TextMuted
-					if lit || hovered {
+					if lit {
 						ink = s.Palette.Text
-					}
-					if hovered && danger {
-						ink = s.Hex("#ffffff")
 					}
 					icon(name, 13, ink)
 				})
@@ -333,45 +310,49 @@ func (a *App) menuItems(items []menuEntry, manageSub bool) {
 				ink := s.Palette.Text
 				parent := len(it.children) > 0
 				// IINA's menu rows are rounded wells, not full-bleed bands.
-				item := ui.ButtonBase().Style(s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Radius(6))
-				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-				if item.Hovered() {
-					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-					item = item.Background(colors().wash)
+				attrs := []s.Attr{s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Radius(6), s.Hover(s.Background(colors().wash))}
+				if it.disabled {
+					ink = s.Palette.TextMuted
+					attrs = append(attrs, s.Opacity(0.55))
+				} else {
+					attrs = append(attrs, s.Cursor(s.CursorPointer))
+				}
+				item := ui.ButtonBase().Style(attrs...).Disabled(it.disabled)
+				item = item.OnHover(func(in bool) {
 					// Pointing at a parent row opens its list; pointing at any other
 					// row closes it. The list itself is drawn by a nested menuItems,
 					// which never touches this state.
-					if manageSub {
-						if parent && (a.subMenuFor != it.label || !a.subMenuOpen) {
+					if !in || !manageSub || it.disabled {
+						return
+					}
+					if parent && (a.subMenuFor != it.label || !a.subMenuOpen) {
+						a.subMenuFor, a.subMenuOpen = it.label, true
+						a.invalidateSoon()
+					} else if !parent && a.subMenuFor != "" {
+						a.subMenuFor, a.subMenuOpen = "", false
+						a.invalidateSoon()
+					}
+				})
+				if !it.disabled {
+					if parent {
+						item = item.OnClick(func() {
 							a.subMenuFor, a.subMenuOpen = it.label, true
 							a.invalidate()
-						} else if !parent && a.subMenuFor != "" {
+						})
+					} else {
+						fn := it.onClick
+						item = item.OnClick(func() {
+							a.menuOpen = -1
+							for _, sig := range a.menuSigs {
+								sig.Set(false)
+							}
 							a.subMenuFor, a.subMenuOpen = "", false
+							if fn != nil {
+								fn()
+							}
 							a.invalidate()
-						}
+						})
 					}
-				}
-				if it.disabled {
-					ink = s.Palette.TextMuted
-					// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-					item = item.Disabled(true).Style(ui.LiveOpacity(0.55))
-				} else if parent {
-					// TODO(mygo 1.0): .Cursor is an attribute now: put s.Cursor(…) in the element's Style, given a signal or a function of the state
-					item = item.Cursor(s.CursorPointer).OnClick(func() {
-						a.subMenuFor, a.subMenuOpen = it.label, true
-						a.invalidate()
-					})
-				} else {
-					fn := it.onClick
-					// TODO(mygo 1.0): .Cursor is an attribute now: put s.Cursor(…) in the element's Style, given a signal or a function of the state
-					item = item.Cursor(s.CursorPointer).OnClick(func() {
-						a.menuOpen = -1
-						a.subMenuFor, a.subMenuOpen = "", false
-						if fn != nil {
-							fn()
-						}
-						a.invalidate()
-					})
 				}
 				item.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -397,14 +378,10 @@ func (a *App) menuItems(items []menuEntry, manageSub bool) {
 				})
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if parent && a.subMenuFor == it.label && a.subMenuOpen {
-					anchor := item
-					// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep a.subMenuOpen in a *ui.Signal and pass it
-					ui.PopoverBase(anchor, &a.subMenuOpen, func(panel ui.Element) {
+					ui.PopoverBase(item, a.boolSig(&a.subMenuOpen), func(panel ui.Element) {
 						popoverSurface(150, func() { a.menuItems(it.children, false) })(panel)
-						// TODO(mygo 1.0): .MarginStart is an attribute now: put s.MarginStart(…) in the element's Style, given a signal or a function of the state
-						// TODO(mygo 1.0): .AttachTo is not in 1.0: see docs/ui/migration.md
-						panel.AttachTo(anchor, s.AnchorTopRight, s.AnchorTopLeft).MarginStart(2)
-					})
+						panel.Style(s.MarginStart(2))
+					}, ui.Placement{Side: ui.SideRight, Align: s.Start, Offset: 2})
 				}
 			}
 		}

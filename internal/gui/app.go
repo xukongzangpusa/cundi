@@ -20,6 +20,13 @@ import (
 // View builds the whole player window each frame on the main thread. Background
 // work (pull, decode, audio) publishes through post, so the view only reads state.
 func (a *App) View() {
+	ui.Dynamic(func() {
+		a.beginFrame()
+		a.ViewBody()
+	})
+}
+
+func (a *App) ViewBody() {
 	// The preference debounce has to run on every frame, including the focus and
 	// full-screen paths below that return early: a resume point saved while a
 	// film plays in the focus layer would otherwise never reach disk.
@@ -208,13 +215,42 @@ func (a *App) panelSplit(size *float32, total func() float32, first, second func
 		if reversed {
 			align = s.Start
 		}
-		// TODO(mygo 1.0): .Width(gripWidth) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		side := ui.Column().Style(s.Width(gripWidth), s.Height(s.Fill), s.Align(align), s.Cursor(s.CursorResizeEW))
+		side := ui.Column().Style(s.Width(gripWidth), s.Height(s.Fill), s.Align(align), s.Cursor(s.CursorResizeEW)).
+			OnHover(func(in bool) {
+				if a.panelHover != in {
+					a.panelHover = in
+					a.invalidateSoon()
+				}
+			}).OnPointer(func(ev ui.PointerEvent) {
+			switch ev.Kind {
+			case ui.PointerPress:
+				if ev.Button == 0 {
+					a.panelDragging = true
+					a.panelDragX = ev.Window.X
+					a.panelDragW = *size
+					a.invalidate()
+				}
+			case ui.PointerMove:
+				if a.panelDragging {
+					dx := ev.Window.X - a.panelDragX
+					if reversed {
+						dx = -dx
+					}
+					*size = clampPanelWidth(a.panelDragW + dx)
+					a.invalidate()
+				}
+			case ui.PointerRelease, ui.PointerCancel:
+				if a.panelDragging {
+					a.panelDragging = false
+					a.savePrefs()
+					a.invalidate()
+				}
+			}
+		})
 		// The line exists only under the pointer (or during a drag), so at rest
 		// the play list and the wall are one surface. It is one pixel wide and
 		// fades out at both ends, as WorkBuddy's divider does.
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		if side.Hovered() || a.panelDragging {
+		if a.panelHover || a.panelDragging {
 			side.Children(func() {
 				ui.Column().Style(s.Width(1), s.Height(s.Fill)).IgnoreInput(true).Children(func() {
 					// Short fades at the ends, solid in between: the line reads as
@@ -224,20 +260,6 @@ func (a *App) panelSplit(size *float32, total func() float32, first, second func
 					ui.Box().Style(s.Height(26), s.Width(s.Fill), ui.GradientFill(ui.LinearGradient{From: dividerGreen, To: s.Transparent, Angle: 180}))
 				})
 			})
-		}
-		// TODO(mygo 1.0): Dragged is gone: .OnPointer gets the moves of a press on the element (Kind ui.PointerMove, X and Y in its box) wherever the pointer goes; .Draggable(offset, ui.DraggableOptions{…}) moves it with a *ui.Signal[ui.Point]
-		dx, _, held := side.Dragged()
-		if held {
-			a.panelDragging = true
-			if dx != 0 {
-				if reversed {
-					dx = -dx
-				}
-				*size = clampPanelWidth(*size + dx)
-			}
-		} else if a.panelDragging {
-			a.panelDragging = false
-			a.savePrefs()
 		}
 	}
 	pane := func(body func()) {
@@ -274,8 +296,7 @@ func (a *App) renderToast() {
 		a.toastFn = nil
 		return
 	}
-	// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-	c.After(time.Until(a.toastUntil))
+	c.After(time.Until(a.toastUntil), func() { a.invalidate() })
 
 	// The local transport occupies the strip along the bottom; the pill steps
 	// above it so it never covers a control the operator may need.
@@ -381,6 +402,11 @@ func New(cfg conf.PlayerFile, log *slog.Logger, libs ...Library) *App {
 	a.carouselOff = map[string]bool{}
 	a.focusCell = -1
 	a.menuOpen = -1
+	a.rev = ui.NewSignal(0)
+	a.cellDropOver = -1
+	a.binds = map[any]any{}
+	a.scrolls = map[string]*ui.ScrollState{}
+	a.dialogSigs = map[string]*ui.Signal[bool]{}
 	a.patrolLeft = a.patrolSeconds()
 	if len(libs) > 0 && libs[0] != nil {
 		a.lib = libraryState{
@@ -452,20 +478,33 @@ func (a *App) post(fn func()) {
 }
 
 func (a *App) invalidate() {
-	if a.win != nil {
-		// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
-		a.win.Invalidate()
+	a.syncBinds()
+	a.bump()
+}
+
+// bump advances the revision every window's view follows, rebuilding the tree.
+func (a *App) bump() {
+	if a.rev != nil {
+		a.rev.Set(a.rev.Peek() + 1)
 	}
-	// The inspector peers paint from the same state, so a change the wall made
-	// reaches them too; a peer follows the same rule.
-	if a.manageWin != nil && !a.manageWin.IsDestroyed() {
-		a.manageWin.Invalidate()
+}
+
+// beginFrame is called at the top of every window's Dynamic view. It follows
+// the revision signal and keeps one 16 ms timer running so the view rebuilds
+// every frame, as the immediate-mode view did before mygo 1.0.
+func (a *App) beginFrame() {
+	if a.rev == nil {
+		a.rev = ui.NewSignal(0)
 	}
-	if a.infoWin != nil && !a.infoWin.IsDestroyed() {
-		a.infoWin.Invalidate()
-	}
-	if a.carouselWin != nil && !a.carouselWin.IsDestroyed() {
-		a.carouselWin.Invalidate()
+	a.rev.Get()
+	if !a.tickScheduled {
+		a.tickScheduled = true
+		c := ui.Current()
+		c.After(16*time.Millisecond, func() {
+			a.tickScheduled = false
+			a.syncBinds()
+			a.bump()
+		})
 	}
 }
 

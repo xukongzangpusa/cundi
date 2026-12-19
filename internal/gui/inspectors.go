@@ -37,34 +37,21 @@ func (a *App) peerTitleBand(iconName, title, sub string, closeFn func()) {
 		}
 		ui.Spacer().DragWindow()
 		btn := func(name, tip string, danger, disabled bool, fn func()) {
-			e := ui.ButtonBase().Style(s.Width(31), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)).
-				Tooltip(tip).Disabled(disabled).OnClick(fn)
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			hovered := e.Hovered() && !disabled
-			if hovered {
-				if danger {
-					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-					e = e.Background(s.Hex("#c42b1c"))
-				} else {
-					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-					e = e.Background(p.wash)
-				}
+			attrs := []s.Attr{s.Width(31), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)}
+			if danger {
+				attrs = append(attrs, s.Hover(s.Background(s.Hex("#c42b1c"))))
+			} else {
+				attrs = append(attrs, s.Hover(s.Background(p.wash)))
 			}
 			if disabled {
-				// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-				e = e.Style(ui.LiveOpacity(0.45))
+				attrs = append(attrs, s.Opacity(0.45))
 			}
-			e.Children(func() {
-				ink := s.Palette.TextMuted
-				if hovered {
-					if danger {
-						ink = s.Hex("#ffffff")
-					} else {
-						ink = p.danger
-					}
-				}
-				icon(name, 13, ink)
-			})
+			e := ui.ButtonBase().Style(attrs...).Tooltip(tip).Disabled(disabled).OnClick(fn)
+			ink := s.Palette.TextMuted
+			if danger {
+				ink = s.Palette.Text
+			}
+			e.Children(func() { icon(name, 13, ink) })
 		}
 		btn("close", T("common.close"), true, false, closeFn)
 	})
@@ -109,13 +96,19 @@ func (a *App) syncInspectorWindows() {
 // the same group/source split the dialog used, filling the window so both panes
 // grow with it instead of sitting in a fixed card.
 func (a *App) manageWindowView() {
+	ui.Dynamic(func() {
+		a.beginFrame()
+		a.manageWindowViewBody()
+	})
+}
+
+func (a *App) manageWindowViewBody() {
 	c := ui.Current()
 	c.SetTheme(themeFor(a.effectiveMode()))
 	c.SetZoom(a.zoomFactor())
 	c.SetMenuPresentation(ui.PopoverMenus)
 	st := &a.lib
-	// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
-	c.OnShortcut(0, ui.KeyEscape, func() {
+	ui.Shortcut(0, ui.KeyEscape, func() {
 		// The peer's layers close from the top: confirmation, 复制/移动 dialog,
 		// group editor, source editor, then the manager itself.
 		switch {
@@ -137,13 +130,11 @@ func (a *App) manageWindowView() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 		a.peerTitleBand("devlist", T("manage.title"), T("manage.subtitle"), a.closeManage)
 		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Padding(12, 14)).Children(func() {
-			// TODO(mygo 1.0): ui.Split takes a signal in 1.0, not a pointer: keep st.manageSplit in a *ui.Signal and pass it
-			// TODO(mygo 1.0): SplitReset is a split's .Reset in 1.0, called before Style
-			ui.Split(&st.manageSplit, func() {
+			ui.Split(a.float32Sig(&st.manageSplit), func() {
 				a.manageGroupsPane()
 			}, func() {
 				a.manageSourcesPane()
-			}).Style(s.Height(s.Fill)).SplitReset(168)
+			}).Reset(168).Style(s.Height(s.Fill))
 		})
 	})
 	// An editor opened from this window paints here, so it covers the manager
@@ -164,12 +155,18 @@ func (a *App) manageWindowView() {
 // wall-wide event feed that used to have a window of its own — the same history
 // with the same click-to-jump, one window less on the desktop.
 func (a *App) infoWindowView() {
+	ui.Dynamic(func() {
+		a.beginFrame()
+		a.infoWindowViewBody()
+	})
+}
+
+func (a *App) infoWindowViewBody() {
 	c := ui.Current()
 	c.SetTheme(themeFor(a.effectiveMode()))
 	c.SetZoom(a.zoomFactor())
 	c.SetMenuPresentation(ui.PopoverMenus)
-	// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
-	c.OnShortcut(0, ui.KeyEscape, a.closeStreamInfo)
+	ui.Shortcut(0, ui.KeyEscape, a.closeStreamInfo)
 	st := &a.streamInfo
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
@@ -185,8 +182,7 @@ func (a *App) infoWindowView() {
 	// the wall records something.
 	if st.open && st.auto && st.tab == infoTabWindow {
 		if wait := time.Until(st.updated.Add(time.Second)); wait > 0 {
-			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-			c.After(wait)
+			c.After(wait, func() { a.invalidate() })
 		} else {
 			st.updated = time.Now()
 			a.invalidate()
@@ -203,19 +199,17 @@ func (a *App) infoTabBar() {
 	ui.Row().Style(s.Width(s.Fill), s.Height(30), s.Padding(0, 14), s.Gap(4), s.Align(s.Center), s.Background(a.titleFill())).Children(func() {
 		tab := func(label string, idx int, badge string) {
 			active := st.tab == idx
-			e := ui.ButtonBase().Style(s.Height(22), s.Padding(0, 10), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).OnClick(func() {
+			attrs := []s.Attr{s.Height(22), s.Padding(0, 10), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)}
+			if active {
+				attrs = append(attrs, s.Background(p.wash))
+			} else {
+				attrs = append(attrs, s.Hover(s.Background(s.Palette.SurfaceHover)))
+			}
+			e := ui.ButtonBase().Style(attrs...).OnClick(func() {
 				st.tab = idx
 				st.updated = time.Now()
 				a.invalidate()
 			})
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			if active {
-				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-				e = e.Background(p.wash)
-			} else if e.Hovered() {
-				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-				e = e.Background(s.Palette.SurfaceHover)
-			}
 			ink := s.Palette.TextMuted
 			if active {
 				ink = s.Palette.Text
@@ -248,15 +242,14 @@ func (a *App) infoCellPane() {
 		a.streamInfoList()
 		// The detail pane scrolls and is Selectable: any field — value,
 		// label or log line — is a drag and a right-click away from copied.
-		ui.ScrollView().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
+		a.scrollView().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(0, 14, 0, 0)).Selectable().
 				Children(func() { a.streamInfoDetail() })
 		})
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 14), s.Gap(8), s.Align(s.Center), s.Background(s.Palette.
 		Surface)).Children(func() {
-		// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep st.auto in a *ui.Signal and pass it
-		ui.Checkbox(&st.auto, T("info.autoRefresh")).Style(s.FontSize(12), s.Cursor(s.CursorPointer))
+		a.checkbox(&st.auto, T("info.autoRefresh")).Style(s.FontSize(12), s.Cursor(s.CursorPointer))
 		ui.Textf(T("info.updatedAt"), st.updated.Format("15:04:05")).
 			Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 		ui.Spacer()
@@ -282,7 +275,7 @@ func (a *App) infoEventsPane() {
 				})
 				return
 			}
-			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			a.scrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 8), s.Gap(1)).Children(func() {
 					for i := len(a.events) - 1; i >= 0; i-- {
 						a.eventRow(a.events[i])

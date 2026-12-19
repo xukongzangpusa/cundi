@@ -664,7 +664,7 @@ func TestLayoutManageLoadsScene(t *testing.T) {
 	if !found {
 		t.Fatalf("the 夜班 row has no 加载 button (row %+v)", row)
 	}
-	tt.ClickAt(load.X+load.W/2, load.Y+load.H/2)
+	tt.ClickAt(pt(load.X+load.W/2, load.Y+load.H/2))
 	tt.Frame()
 	if l.layoutManageOpen {
 		t.Fatal("the manager stayed open after loading a scene")

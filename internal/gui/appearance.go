@@ -6,7 +6,7 @@
 package gui
 
 import (
-	"time"
+	"sync"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -353,7 +353,17 @@ func lookFor(mode string) look {
 
 // themeFor builds the MyGo theme for one appearance. The preferences store the
 // mode, so a restart resolves to the same tokens before the first frame paints.
+var (
+	themeMu    sync.Mutex
+	themeCache = map[string]*ui.Theme{}
+)
+
 func themeFor(mode string) *ui.Theme {
+	themeMu.Lock()
+	defer themeMu.Unlock()
+	if t, ok := themeCache[mode]; ok {
+		return t
+	}
 	l := lookFor(mode)
 	var t *ui.Theme
 	if l.light {
@@ -390,9 +400,12 @@ func themeFor(mode string) *ui.Theme {
 	t.Spacing = 4
 	t.FontSize = 14
 	t.Font = "Microsoft YaHei"
-	// Tips come up while the pointer is still on the way to a control: the
-	// stock half-second read as nothing happening on this wall.
-	t.TooltipDelay = 250 * time.Millisecond
+	// Tips come up at once while the pointer is on the control. mygo 1.0 keeps
+	// a tip's rest timer on the element's node, and this view rebuilds its
+	// elements every frame, so a timed wait would start over each frame and
+	// never land; a negative delay shows it on the first frame instead.
+	t.TooltipDelay = -1
+	themeCache[mode] = t
 	return t
 }
 

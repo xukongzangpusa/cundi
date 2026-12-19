@@ -48,13 +48,13 @@ func (a *App) closeLayoutSave() {
 }
 
 func (a *App) layoutSaveView() {
-	dialogCard(a.closeLayoutSave, 420, func() {
+	a.dialogCard(a.closeLayoutSave, 420, func() {
 		ui.Column().Children(func() {
 			dialogHeader(T("layouts.save"), T("layouts.saveSub"), 420, a.closeLayoutSave)
 			ui.Column().Style(s.Padding(14), s.Gap(10)).Children(func() {
 				ui.Text(T("layouts.saveDesc")).
 					Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-				dialogInput(&a.layoutName, T("layouts.name"), a.saveCurrentLayout)
+				a.dialogInput(&a.layoutName, T("layouts.name"), a.saveCurrentLayout)
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if a.layoutErr != "" {
 					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -110,7 +110,7 @@ func (a *App) closeLayoutManage() {
 }
 
 func (a *App) layoutManageView() {
-	dialogCard(a.closeLayoutManage, 460, func() {
+	a.dialogCard(a.closeLayoutManage, 460, func() {
 		ui.Column().Style(s.Height(dialogHeight(420))).Children(func() {
 			dialogHeader(T("layouts.manage"), T("layouts.manageSub"), 460, a.closeLayoutManage)
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
@@ -136,12 +136,7 @@ func (a *App) layoutManageView() {
 }
 
 func (a *App) layoutManageRow(l data.Layout) {
-	row := ui.Row().Style(s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Gap(8), s.Align(s.Center), s.Radius(2))
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if row.Hovered() {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		row = row.Background(s.Palette.SurfaceHover)
-	}
+	row := ui.Row().Style(s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Gap(8), s.Align(s.Center), s.Radius(2), s.Hover(s.Background(s.Palette.SurfaceHover)))
 	row.Children(func() {
 		ui.Text(l.Name).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 		ui.Textf(T("menu.splitN"), l.Split).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))

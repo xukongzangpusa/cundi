@@ -56,38 +56,23 @@ func (a *App) seekStepView() {
 		a.seekStepErr = ""
 		a.invalidate()
 	}
-	dialogCard(a.closeSeekStep, 280, func() {
+	a.dialogCard(a.closeSeekStep, 280, func() {
 		ui.Column().Children(func() {
 			dialogHeader(T("menu.seekStep"), T("menu.seekStepHint"), 280, a.closeSeekStep)
 			ui.Column().Style(s.Padding(18, 16), s.Gap(10)).Children(func() {
 				ui.Row().Style(s.Justify(s.Center), s.Align(s.Center), s.Gap(6)).Children(func() {
 					nudge := func(label, tip string, delta int) {
-						btn := ui.ButtonBase().Style(s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)).Tooltip(tip)
-						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-						if btn.Hovered() {
-							// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-							btn = btn.Background(s.Palette.SurfaceHover)
-						}
+						btn := ui.ButtonBase().Style(s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).Tooltip(tip)
 						btn.OnClick(func() { bump(delta) }).Children(func() {
 							ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 						})
 					}
 					nudge("−", T("menu.decreaseSecond"), -1)
 					field := ui.Box().Style(s.Width(76), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.Radius(3), s.Background(s.Palette.
-						Background))
+						Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Focused(s.BorderColor(s.Palette.Accent)))
 					field.Children(func() {
-						// TODO(mygo 1.0): ui.TextInputBase takes a signal in 1.0, not a pointer: keep a.seekStepInput in a *ui.Signal and pass it
-						input := ui.TextInputBase(&a.seekStepInput).
+						a.textInput(&a.seekStepInput).
 							OnSubmit(a.saveSeekStep).Style(s.Width(s.Fill), s.Height(20), s.TextAlign(s.Center), s.FontSize(12))
-
-						// The box draws the look, so it also draws the focus ring.
-						if input.Focused() {
-							// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-							field.Border(1, s.Palette.Accent)
-						} else {
-							// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-							field.Border(1, s.Palette.Border)
-						}
 					})
 					nudge("+", T("menu.increaseSecond"), 1)
 					ui.Text(T("common.secondsUnit")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))

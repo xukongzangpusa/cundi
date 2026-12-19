@@ -242,7 +242,7 @@ func (a *App) importView() {
 	if st.importFilesOnly {
 		title, subtitle = T("import.filesTitle"), T("import.filesSubtitle")
 	}
-	dialogCard(a.closeImport, 520, func() {
+	a.dialogCard(a.closeImport, 520, func() {
 		ui.Column().Style(s.Width(s.Fill)).Children(func() {
 			dialogHeader(title, subtitle, 520, a.closeImport)
 			ui.Column().Style(s.Width(s.Fill), s.Padding(14, 16), s.Gap(12)).Children(func() {
@@ -279,17 +279,12 @@ func (a *App) importFileList() {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 		ui.Textf(T("import.selectedFiles"), len(st.importFiles)).
 			Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
-		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(176)).Children(func() {
+		a.scrollView().Style(s.Width(s.Fill), s.MaxHeight(176)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
 				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for _, p := range st.importFiles {
 					p := p
-					row := ui.Row().Style(s.Width(s.Fill), s.Height(30), s.Padding(0, 8), s.Radius(6), s.Align(s.Center), s.Gap(8))
-					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-					if row.Hovered() {
-						// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-						row = row.Background(colors().surface2)
-					}
+					row := ui.Row().Style(s.Width(s.Fill), s.Height(30), s.Padding(0, 8), s.Radius(6), s.Align(s.Center), s.Gap(8), s.Hover(s.Background(colors().surface2)))
 					row.Children(func() {
 						icon("paper", 13, s.Palette.TextMuted)
 						ui.Text(filepath.Base(p)).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.Grow(1), s.SingleLine(true), s.Ellipsis("…")).Tooltip(p)
@@ -314,7 +309,7 @@ func (a *App) importStreamBox() {
 			ui.Text(T("import.streamUrls")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(s.Palette.Text))
 			ui.Text(T("import.urlHint")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
 		})
-		dialogTextArea(&st.importText,
+		a.dialogTextArea(&st.importText,
 			"http(s)://…/live.flv\nws(s)://…/live.flv\nhttp(s)://…/index.m3u8", 96)
 		a.importAddressPills()
 	})
@@ -334,15 +329,14 @@ func (a *App) importOptions() {
 				break
 			}
 		}
-		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-		if compactSelect(&selected, options, 180).Changed() {
+		a.compactSelect(&selected, options, 180, func() {
 			for i, name := range options {
 				if name == selected {
 					st.importGroup = ids[i]
 					break
 				}
 			}
-		}
+		})
 	})
 }
 
@@ -354,7 +348,11 @@ func (a *App) importDropZone() {
 	edge := s.RGBA(s.Palette.Accent.R, s.Palette.Accent.G, s.Palette.Accent.B, 0.3)
 	// TODO(mygo 1.0): .Background(tint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	// TODO(mygo 1.0): .Border(edge) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	zone := ui.Column().Style(s.Width(s.Fill), s.Height(148), s.Padding(16, 14), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Background(tint), s.BorderWidth(1), s.BorderColor(edge)).Children(func() {
+	edgeW, edgeC := float32(1), edge
+	if a.importDragOver {
+		edgeW, edgeC = 2, p.ink
+	}
+	zone := ui.Column().Style(s.Width(s.Fill), s.Height(148), s.Padding(16, 14), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Background(tint), s.BorderWidth(edgeW), s.BorderColor(edgeC)).Children(func() {
 		icon("download", 24, s.Palette.Accent)
 		ui.Text(T("import.dropHere")).Style(s.FontSize(13), s.TextColor(s.Palette.Text))
 		ui.Text(T("import.dropHint")).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
@@ -363,20 +361,16 @@ func (a *App) importDropZone() {
 			ui.Button(T("import.chooseFolder")).Style(s.Height(26), s.Padding(0, 12), s.Radius(3), s.FontSize(12), s.Cursor(s.CursorPointer)).OnClick(func() { a.pickImportFiles(true) })
 		})
 	})
-	// TODO(mygo 1.0): ui.DropData is gone: use .OnDataDrop(options, func(d transfer.Drop) { … })
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if drop, ok := ui.DropData(zone, fileDropOptions()); ok {
+	zone.OnDataDrop(fileDropOptions(), func(drop transfer.Drop) {
 		if paths, err := drop.Data.Files(); err == nil {
 			a.addImportPaths(paths)
 		}
-	}
-	// TODO(mygo 1.0): ui.DataDragOver is gone: use .OnDataDragOver(func(offer transfer.Offer, over bool) { … })
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if _, over := ui.DataDragOver(zone, fileDropOptions()); over {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		zone.Border(2, p.ink).Background(tint)
-	}
+	}).OnDataDragOver(func(offer transfer.Offer, over bool) {
+		if a.importDragOver != over {
+			a.importDragOver = over
+			a.invalidate()
+		}
+	})
 }
 
 // importAddressPills validates every pasted line as it is typed: supported
@@ -628,16 +622,17 @@ func (a *App) handleWindowFiles(root ui.Element) {
 	if a.lib.lib == nil || a.lib.importOpen {
 		return
 	}
-	// TODO(mygo 1.0): ui.DropData is gone: use .OnDataDrop(options, func(d transfer.Drop) { … })
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if drop, ok := ui.DropData(root, fileDropOptions()); ok {
+	root.OnDataDrop(fileDropOptions(), func(drop transfer.Drop) {
 		if paths, err := drop.Data.Files(); err == nil && len(paths) > 0 {
 			a.dropFiles(paths, -1)
 		}
-	}
-	// TODO(mygo 1.0): ui.DataDragOver is gone: use .OnDataDragOver(func(offer transfer.Offer, over bool) { … })
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if _, over := ui.DataDragOver(root, fileDropOptions()); over {
+	}).OnDataDragOver(func(offer transfer.Offer, over bool) {
+		if a.windowDragOver != over {
+			a.windowDragOver = over
+			a.invalidate()
+		}
+	})
+	if a.windowDragOver {
 		ui.Overlay(func() {
 			p := colors()
 			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGBA(0, 0, 0, 0.55)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {

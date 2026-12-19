@@ -38,19 +38,17 @@ func (a *App) dockButton(name, tip string, size int, ink style.Color, disabled b
 	case 2:
 		side, iconSize = 30, 17
 	}
-	btn := ui.ButtonBase().Style(style.Width(side), style.Height(side), style.Align(style.Center), style.Justify(style.Center), style.Radius(6), style.Cursor(style.CursorPointer)).Tooltip(tip)
+	attrs := []style.Attr{style.Width(side), style.Height(side), style.Align(style.Center), style.Justify(style.Center), style.Radius(6), style.Cursor(style.CursorPointer)}
 	if disabled {
-		// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-		btn = btn.Disabled(true).Style(ui.LiveOpacity(0.35))
+		attrs = append(attrs, ui.LiveOpacity(0.35))
 	} else {
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		if btn.Hovered() {
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			btn = btn.Background(colors().wash)
-		}
-		if fn != nil {
-			btn = btn.OnClick(fn)
-		}
+		attrs = append(attrs, style.Hover(style.Background(colors().wash)))
+	}
+	btn := ui.ButtonBase().Style(attrs...).Tooltip(tip)
+	if disabled {
+		btn = btn.Disabled(true)
+	} else if fn != nil {
+		btn = btn.OnClick(fn)
 	}
 	btn.Children(func() { icon(name, iconSize, ink) })
 	return btn
@@ -108,15 +106,13 @@ func (a *App) dockStop(i int, cell *playerCell) {
 // the left and the sound cluster on the right, so the two never trade places
 // and the bar covers no window.
 func (a *App) toolbarTransport() {
-	c := ui.Current()
 	i := a.transportTarget()
 	if i < 0 {
 		return
 	}
 	cell := &a.playerPage.cells[i]
 	p := colors()
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	w, _ := c.Size()
+	w := ui.Current().Size().Peek().Width
 	a.transportWidth = w
 	compact := w < 820
 	ui.Row().Style(style.Height(34), style.Width(style.Fill), style.Padding(0, 10), style.Gap(6), style.Align(style.Center)).Children(func() {
@@ -124,7 +120,7 @@ func (a *App) toolbarTransport() {
 		switch {
 		case cell.local && cell.video != nil && cell.stream != nil:
 			vp := cell.video
-			pos, total := a.localPosition(cell), vp.Duration()
+			pos, total := a.localPosition(cell), ui.Untrack(vp.Duration)
 			step, stepSec := a.seekStep(), a.seekStepSeconds()
 			if !compact {
 				a.dockButton("skipback", fmt.Sprintf(T("player.rewindSecs"), stepSec), 1,
@@ -161,7 +157,7 @@ func (a *App) toolbarTransport() {
 		case !cell.local && cell.video != nil && cell.state == cellPlaying:
 			vp := cell.video
 			// TODO(mygo 1.0): .TextColor(p.stageInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(mediaClock(vp.Position())).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.stageInk), style.SingleLine(true))
+			ui.Text(mediaClock(ui.Untrack(vp.Position))).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.stageInk), style.SingleLine(true))
 			// TODO(mygo 1.0): .Background(p.track) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(p.track)).Children(func() {
 				// TODO(mygo 1.0): .Background(p.success) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -224,7 +220,7 @@ func (a *App) liveTransport(i int) {
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
 			// TODO(mygo 1.0): .TextColor(p.stageInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(mediaClock(vp.Position())).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.stageInk), style.SingleLine(true))
+			ui.Text(mediaClock(ui.Untrack(vp.Position))).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.stageInk), style.SingleLine(true))
 			// TODO(mygo 1.0): .Background(p.track) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(p.track)).Children(func() {
 				// TODO(mygo 1.0): .Background(p.success) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -294,8 +290,8 @@ func (a *App) localTransport(i int) {
 	}
 	p := colors()
 	pos := a.localPosition(cell)
-	total := vp.Duration()
-	playing := vp.Playing()
+	total := ui.Untrack(vp.Duration)
+	playing := ui.Untrack(vp.Playing)
 	step := a.seekStep()
 	stepSec := a.seekStepSeconds()
 	compact := a.dockCompact()
@@ -365,7 +361,6 @@ const (
 // already lives. It reports whether it drew, so the plain badge steps aside for
 // that moment. No window number rides along — the picture is its own label.
 func (a *App) volumePill(i int) bool {
-	c := ui.Current()
 	if a.volHUDAt.IsZero() || a.volHUDCell != i {
 		return false
 	}
@@ -377,12 +372,10 @@ func (a *App) volumePill(i int) bool {
 	case elapsed > volHUDFor:
 		alpha = 1 - float32(elapsed-volHUDFor)/float32(volHUDFadeFor)
 		// Keep the frames coming while the pill is on its way out.
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(16 * time.Millisecond)
+		a.wakeAfter(16 * time.Millisecond)
 	default:
 		// The fade must start on time even if the picture stops repainting.
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(volHUDFor - elapsed)
+		a.wakeAfter(volHUDFor - elapsed)
 	}
 	p := colors()
 	// TODO(mygo 1.0): .Background(p.glass) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -486,24 +479,35 @@ func (a *App) volumeSlider(i int, cell *playerCell) {
 		knobSize = float32(7)
 	)
 	p := colors()
-	bar := ui.Box().Style(style.Width(width), style.Height(height), style.Cursor(style.CursorPointer)).
-		Tooltip(fmt.Sprintf(T("player.windowVolume"), i+1))
-	// TODO(mygo 1.0): PressedButton is gone: read Button of .OnPointer's ui.PointerEvent
-	btn, down := bar.PressedButton()
-	if down && btn == 0 {
-		if w := bar.Bounds().W; w > 0 {
-			// TODO(mygo 1.0): PointerPosition is gone: .OnPointerMove(func(x, y float32) { … }), or X and Y of .OnPointer's ui.PointerEvent
-			px, _, _ := bar.PointerPosition()
-			frac := float64(px / w)
-			if frac < 0 {
-				frac = 0
-			}
-			if frac > 1 {
-				frac = 1
-			}
-			a.setCellVolume(i, int(math.Round(frac*100)))
+	apply := func(x float32) {
+		frac := float64(x / width)
+		if frac < 0 {
+			frac = 0
 		}
+		if frac > 1 {
+			frac = 1
+		}
+		a.setCellVolume(i, int(math.Round(frac*100)))
 	}
+	bar := ui.Box().Style(style.Width(width), style.Height(height), style.Cursor(style.CursorPointer)).
+		Tooltip(fmt.Sprintf(T("player.windowVolume"), i+1)).
+		OnPointer(func(ev ui.PointerEvent) {
+			switch ev.Kind {
+			case ui.PointerPress:
+				if ev.Button == 0 {
+					a.volDrag, a.volDragCell = true, i
+					apply(ev.X)
+				}
+			case ui.PointerMove:
+				if a.volDrag && a.volDragCell == i {
+					apply(ev.X)
+				}
+			case ui.PointerRelease, ui.PointerCancel:
+				if a.volDragCell == i {
+					a.volDrag = false
+				}
+			}
+		})
 	level := float32(a.cellVolume(cell)) / 100
 	bar.Draw(func(pt *ui.Painter, r ui.Rect) {
 		cy := r.Y + r.H/2
@@ -528,19 +532,8 @@ func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
 		trackH = float32(3)
 	)
 	p := colors()
-	t := c.Theme()
-	bar := ui.Box().Style(style.Grow(1), style.Height(18), style.Cursor(style.CursorPointer))
-
-	width := bar.Bounds().W
-	// TODO(mygo 1.0): PointerPosition is gone: .OnPointerMove(func(x, y float32) { … }), or X and Y of .OnPointer's ui.PointerEvent
-	px, _, over := bar.PointerPosition()
-	// TODO(mygo 1.0): PressedButton is gone: read Button of .OnPointer's ui.PointerEvent
-	btn, down := bar.PressedButton()
-	held := down && btn == 0
-	dragging := cell.seekDrag
-	active := over || dragging
-
-	fracAt := func(x float32) float64 {
+	t := ui.Untrack(c.Theme)
+	fracAt := func(x, width float32) float64 {
 		inner := width - inset*2
 		if inner <= 0 {
 			return 0
@@ -554,18 +547,76 @@ func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
 		}
 		return f
 	}
+	probeAt := func(x, width float32) time.Duration {
+		return time.Duration(fracAt(x, width) * float64(total))
+	}
+	var bar ui.Element
+	bar = ui.Box().Style(style.Grow(1), style.Height(18), style.Cursor(style.CursorPointer)).
+		OnHover(func(in bool) {
+			a.seekHover = in
+			a.invalidateSoon()
+		}).
+		OnPointer(func(ev ui.PointerEvent) {
+			w := a.seekW
+			if b := bar.Bounds().W; b > 0 {
+				w = b
+			}
+			switch ev.Kind {
+			case ui.PointerPress:
+				if ev.Button != 0 {
+					return
+				}
+				a.seekHover, a.seekX, a.seekDown, a.seekCell, a.seekW = true, ev.X, true, i, w
+				if w > inset*2 {
+					cell.seekDrag = true
+					cell.seekTo, cell.seekSet = probeAt(ev.X, w), true
+				}
+				a.invalidate()
+			case ui.PointerMove:
+				a.seekX = ev.X
+				if a.seekDown && a.seekCell == i && w > inset*2 {
+					cell.seekTo, cell.seekSet = probeAt(ev.X, w), true
+				}
+				a.invalidate()
+			case ui.PointerRelease, ui.PointerCancel:
+				if ev.Button != 0 || !a.seekDown || a.seekCell != i {
+					return
+				}
+				a.seekDown = false
+				if w > inset*2 {
+					probe := probeAt(ev.X, w)
+					cell.seekDrag = false
+					cell.seekTo, cell.seekSet = probe, true
+					a.seekLocalCell(i, probe)
+				} else {
+					cell.seekDrag = false
+				}
+				a.invalidate()
+			}
+		})
+
+	width := bar.Bounds().W
+	if width <= 0 {
+		width = a.seekW
+	}
+	over := a.seekHover || (a.seekDown && a.seekCell == i)
+	px := a.seekX
+	dragging := cell.seekDrag
+	active := over || dragging
+
 	var probe time.Duration
 	if active && width > inset*2 {
-		probe = time.Duration(fracAt(px) * float64(total))
+		probe = probeAt(px, width)
 	}
-	switch {
-	case held && (over || dragging) && width > inset*2:
-		// A press only previews; the file is reopened once it ends.
+	if a.seekDown && a.seekCell == i && width > inset*2 {
+		// A press previews the time under the pointer; the file is reopened
+		// when the press ends.
 		cell.seekDrag = true
 		cell.seekTo, cell.seekSet = probe, true
 		dragging, active = true, true
-	case dragging && width > inset*2:
-		// The press ended, on the bar or past an end: move there now.
+	} else if dragging && width > inset*2 {
+		// A drag that ended without a release event (the pointer left): move
+		// there now.
 		cell.seekDrag = false
 		cell.seekTo, cell.seekSet = probe, true
 		a.seekLocalCell(i, probe)
@@ -625,7 +676,6 @@ func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
 		pt.Fill(kr, look.tick, 1)
 	})
 
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if active && width > inset*2 {
 		label := mediaClock(probe)
 		// IINA paints the scrub position on a solid pill lifted off the picture:
@@ -638,9 +688,8 @@ func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
 			bg, ink, hair = style.Hex("#ffffff"), style.Hex("#1c1c1e"), style.RGBA(0, 0, 0, 0.14)
 		}
 		lw := float32(56)
-		// Anchored to the bar and nudged to the knob, so it sits directly above
-		// the knob instead of above the row's left edge, and it keeps the horizontal
-		// clamp inside the bar.
+		// Nudged to the knob, so it sits directly above it instead of above the
+		// row's left edge, and clamped inside the bar.
 		knobX := inset + (width-inset*2)*float32(knobFrac)
 		lx := knobX - lw/2
 		if lx < 0 {
@@ -649,13 +698,12 @@ func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
 		if lx > width-lw {
 			lx = width - lw
 		}
-		// TODO(mygo 1.0): .Left(lx) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .AttachTo is not in 1.0: see docs/ui/migration.md
-		ui.Box().Style(style.Width(lw), style.Height(20), style.Align(style.Center), style.Justify(style.Center), style.Radius(6), style.Background(bg), style.BorderWidth(1), style.BorderColor(hair), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: style.RGBA(0, 0, 0, 0.45)}), style.Left(lx), style.Margin(0, 0, 6, 0)).AttachTo(bar, style.AnchorTopStart, style.AnchorBottomStart).
-			Children(func() {
-				// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(label).Style(style.FontSize(11), style.TextColor(ink))
-			})
+		bar.Children(func() {
+			ui.Box().Style(style.Position(style.Absolute), style.Left(lx), style.Top(-26), style.Width(lw), style.Height(20), style.Align(style.Center), style.Justify(style.Center), style.Radius(6), style.Background(bg), style.BorderWidth(1), style.BorderColor(hair), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: style.RGBA(0, 0, 0, 0.45)})).IgnoreInput(true).
+				Children(func() {
+					ui.Text(label).Style(style.FontSize(11), style.TextColor(ink))
+				})
+		})
 	}
 }
 

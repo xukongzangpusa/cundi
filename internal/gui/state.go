@@ -130,6 +130,8 @@ type App struct {
 	// where the picture area starts.
 	onTop        bool
 	playerOrigin [2]float32
+	// playerAreaW is the picture area's width, read after the frame laid it out.
+	playerAreaW float32
 
 	toastText  string
 	toastUntil time.Time
@@ -268,6 +270,15 @@ type App struct {
 	// panelDragging is true while the play list's divider is being dragged, so
 	// the width is saved once when the pointer lets go rather than every frame.
 	panelDragging bool
+	// panelHover is whether the pointer rests on the divider; panelDragX and
+	// panelDragW remember where the drag began.
+	panelHover         bool
+	panelDragX         float32
+	panelDragW         float32
+	// importDragOver and windowDragOver track a dragged file over the import
+	// drop zone and over the window.
+	importDragOver bool
+	windowDragOver bool
 	// gridFullScreen hides every panel and fills the window with the wall.
 	gridFullScreen bool
 	// focusFull is whether the focus layer itself took the OS window full
@@ -312,6 +323,54 @@ type App struct {
 	carouselIntervalOpen  bool
 	carouselIntervalInput string
 	carouselIntervalErr   string
+
+	// mygo 1.0 is retained: the view runs once and follows signals. The wall
+	// still keeps its state in the fields above and rebuilds the tree through a
+	// revision signal, so the old per-frame code keeps working: bump advances
+	// rev, every window's root Dynamic reads it, and a 16 ms timer advances it
+	// while the window lives.
+	rev           *ui.Signal[int]
+	tickScheduled bool
+	// binds holds the signals behind pointer-bound inputs (map[*string]*ui.Signal[string]
+	// and map[*bool]*ui.Signal[bool]); syncBinds copies the App fields into them.
+	binds map[any]any
+	// scrolls keeps each scroll view's offset across rebuilds.
+	scrolls map[string]*ui.ScrollState
+	// dialogSigs keeps each dialog's open signal across rebuilds.
+	dialogSigs map[string]*ui.Signal[bool]
+	// keyBools keeps row check boxes' signals across rebuilds.
+	keyBools map[string]*ui.Signal[bool]
+	// treeOpen is the media tree's expanded set, shared across rebuilds.
+	treeOpen *ui.Set[string]
+	// menuSigs keeps each top menu's popover open signal.
+	menuSigs map[int]*ui.Signal[bool]
+	// wakeAt is the earliest pending wakeAfter deadline, so the view keeps at
+	// most one wake timer.
+	wakeAt time.Time
+	// cellHover tracks which wall cells the pointer is over; the hover actions
+	// and the hover wash follow it.
+	cellHover    [64]bool
+	cellDropOver int
+	// lastClickCell and lastClickAt remember the last primary release on a
+	// cell, so a second click on it within doubleClickSpan counts as a double
+	// click even when a rebuilt tree gave the cell a new node id.
+	lastClickCell int
+	lastClickAt   time.Time
+	// focusTopHover and focusBottomHover are the focus layer's edge bands.
+	focusTopHover    bool
+	focusBottomHover bool
+	// gridEnterAt starts the cells' entrance slide when the split changes.
+	gridEnterAt time.Time
+	// volDrag tracks a press on the transport's volume bar.
+	volDrag     bool
+	volDragCell int
+	// seekHover, seekX, seekDown, seekCell and seekW track the local seek bar's
+	// pointer, so a press and drag previews and then seeks on release.
+	seekHover bool
+	seekX     float32
+	seekDown  bool
+	seekCell  int
+	seekW     float32
 }
 
 // playerCell is one slot of the wall. Each cell owns its address, stream, picture

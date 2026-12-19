@@ -52,7 +52,7 @@ func (a *App) groupEditorView() {
 	} else if st.groupSaveWall {
 		title = T("library.saveViewAsGroup")
 	}
-	dialogCard(a.closeGroupEditor, 430, func() {
+	a.dialogCard(a.closeGroupEditor, 430, func() {
 		ui.Column().Children(func() {
 			dialogHeader(title, "", 430, a.closeGroupEditor)
 			ui.Column().Style(s.Padding(14), s.Gap(10)).Children(func() {
@@ -61,7 +61,7 @@ func (a *App) groupEditorView() {
 					ui.Text(T("library.saveViewHint")).
 						Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				}
-				dialogInput(&st.groupName, T("library.groupName"), a.saveGroupEditor)
+				a.dialogInput(&st.groupName, T("library.groupName"), a.saveGroupEditor)
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if st.groupErr != "" {
 					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})

@@ -313,6 +313,9 @@ func (a *App) revealTreeRow(id string) {
 		}
 		if containsSource(st.members[g.ID], id) {
 			st.open[g.ID] = true
+			if a.treeOpen != nil {
+				a.treeOpen.Add("g:" + g.ID)
+			}
 			return
 		}
 	}
@@ -387,8 +390,7 @@ func (a *App) flushLibrarySearch() {
 		return
 	}
 	if d := time.Until(st.searchAt); d > 0 {
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(d)
+		c.After(d, func() { a.invalidate() })
 		return
 	}
 	st.searchAt = time.Time{}

@@ -48,7 +48,7 @@ func TestCellCloseButtonClears(t *testing.T) {
 	tt.Frame()
 	// The picture carries no button of its own; the pointer only has to rest on
 	// the window for its switches to come in.
-	tt.Move(l.playerOrigin[0]+40, l.playerOrigin[1]+40)
+	tt.MoveTo(pt(l.playerOrigin[0]+40, l.playerOrigin[1]+40))
 	// The corner switches fade in over a sixth of a second, so let the fade land
 	// before looking for them.
 	tt.Advance(200 * time.Millisecond)

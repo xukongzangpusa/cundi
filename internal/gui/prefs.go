@@ -442,8 +442,8 @@ func (a *App) rememberWindowSize() {
 	if a.win == nil || a.treeAnimOn || a.win.IsMaximized() || a.win.IsFullScreen() || a.win.IsMinimized() {
 		return
 	}
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	width, height := c.Size()
+	sz := c.Size().Get()
+	width, height := sz.Width, sz.Height
 	if width < 320 || height < 240 {
 		return
 	}
@@ -471,8 +471,7 @@ func (a *App) flushPrefs() {
 	}
 	if a.win != nil {
 		if wait := 400*time.Millisecond - time.Since(a.prefsAt); wait > 0 {
-			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-			c.After(wait)
+			c.After(wait, func() { a.invalidate() })
 			return
 		}
 	}

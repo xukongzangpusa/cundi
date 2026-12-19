@@ -60,6 +60,9 @@ func TestFadeTakesAQuarterSecond(t *testing.T) {
 	}
 }
 
+// pt makes a window point for the tester's pointer helpers.
+func pt(x, y float32) ui.Point { return ui.Point{X: x, Y: y} }
+
 // Pin asserted UI wording instead of inheriting the host OS language.
 func newTestPlayer(cfg conf.PlayerFile, libs ...Library) *App {
 	a := New(cfg, nil, libs...)

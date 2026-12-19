@@ -40,7 +40,7 @@ func (a *App) streamInfoView() {
 	c := ui.Current()
 	st := &a.streamInfo
 
-	dialogCard(a.closeStreamInfo, 780, func() {
+	a.dialogCard(a.closeStreamInfo, 780, func() {
 		ui.Column().Style(s.Height(dialogHeight(540))).Children(func() {
 			dialogHeader(T("info.title"), T("info.subtitle"), 780, a.closeStreamInfo)
 			ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.Gap(12), s.Padding(12, 14)).Children(func() {
@@ -51,14 +51,13 @@ func (a *App) streamInfoView() {
 				// lets the operator drag over any field — value, label or log
 				// line — and copy it from the menu, the way an inspector's text
 				// is taken away.
-				ui.ScrollView().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
+				a.scrollView().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Padding(0, 14, 0, 0)).Selectable().
 						Children(func() { a.streamInfoDetail() })
 				})
 			})
 			dialogFooter(func() {
-				// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep st.auto in a *ui.Signal and pass it
-				ui.Checkbox(&st.auto, T("info.autoRefresh")).Style(s.FontSize(12), s.Cursor(s.CursorPointer))
+				a.checkbox(&st.auto, T("info.autoRefresh")).Style(s.FontSize(12), s.Cursor(s.CursorPointer))
 				ui.Textf(T("info.updatedAt"), st.updated.Format("15:04:05")).
 					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				ui.Spacer()
@@ -74,8 +73,7 @@ func (a *App) streamInfoView() {
 	// ticked; the pass that refreshes schedules the next one.
 	if st.open && st.auto {
 		if wait := time.Until(st.updated.Add(time.Second)); wait > 0 {
-			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-			c.After(wait)
+			c.After(wait, func() { a.invalidate() })
 		} else {
 			st.updated = time.Now()
 			a.invalidate()
@@ -90,7 +88,7 @@ func (a *App) streamInfoList() {
 	// TODO(mygo 1.0): .Background(p.surface2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(s.Width(190), s.Height(s.Fill), s.Background(p.surface2), s.Radius(0), s.BorderWidth(1), s.BorderColor(s.Palette.
 		Border), s.Overflow(s.Clip)).Children(func() {
-		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.scrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Padding(4), s.Gap(1)).Children(func() {
 				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for i := 0; i < a.playerPage.split; i++ {
@@ -108,17 +106,11 @@ func (a *App) streamInfoList() {
 					// The selected row keeps its well; a row the pointer rests on
 					// lights one step up from the panel, so the list answers the
 					// hand the way the menus do.
-					row := ui.Row().Style(s.Width(s.Fill), s.Padding(4, 6), s.Gap(6), s.Radius(6), s.Align(s.Center), s.Cursor(s.CursorPointer))
 					bg := s.Transparent
-					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-					switch {
-					case i == st.cell:
+					if i == st.cell {
 						bg = p.soft
-					case row.Hovered():
-						bg = s.Palette.SurfacePressed
 					}
-					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-					row.Background(bg).
+					ui.Row().Style(s.Width(s.Fill), s.Padding(4, 6), s.Gap(6), s.Radius(6), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(bg), s.Hover(s.Background(s.Palette.SurfacePressed))).
 						OnClick(func() { st.cell = i; st.updated = time.Now(); a.invalidate() }).
 						Children(func() {
 							// TODO(mygo 1.0): .Background(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -177,7 +169,7 @@ func (a *App) streamInfoDetail() {
 // the clipboard.
 func (a *App) infoSection(title string, rows [][2]string) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	hair := s.RGBA(255, 255, 255, 0.06)
 	if !t.Dark {
 		hair = s.RGBA(0, 0, 0, 0.06)
@@ -212,7 +204,7 @@ func (a *App) streamLogs(cell *playerCell) {
 			})
 			return
 		}
-		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.scrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			// The right gutter keeps the text clear of this box's own overlay
 			// scroll bar.
 			ui.Column().Style(s.Padding(4, 14, 4, 8), s.Gap(1)).Children(func() {

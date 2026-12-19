@@ -130,7 +130,7 @@ func TestMenuBarHovers(t *testing.T) {
 	tt := ui.NewTester(l.View, 1280, 800)
 	tt.Frame()
 	before := tt.Image().RGBAAt(30, 38)
-	tt.Move(30, 38)
+	tt.MoveTo(pt(30, 38))
 	tt.Frame()
 	after := tt.Image().RGBAAt(30, 38)
 	if before == after {
@@ -204,14 +204,14 @@ func TestFocusAndFullScreenViews(t *testing.T) {
 	// exit, and a press leaves the mode. No labelled pill sits on the picture,
 	// and the disc stays clear of the window's own close button.
 	exitX, exitY := float32(1280-12-14), float32(800-10-14)
-	tt.Move(exitX, exitY)
+	tt.MoveTo(pt(exitX, exitY))
 	tt.Advance(700 * time.Millisecond)
 	tt.Frame()
 	if !tt.HasText("退出全屏（Esc）") {
 		t.Fatalf("full screen corner has no exit tip\ntexts: %v", tt.Texts())
 	}
 	shot(t, tt, "player-gridfs")
-	tt.ClickAt(exitX, exitY)
+	tt.ClickAt(pt(exitX, exitY))
 	tt.Frame()
 	if a.gridFullScreen {
 		t.Fatal("corner exit did not leave full screen")
@@ -255,13 +255,13 @@ func TestBareModeShowsOnlyThePicture(t *testing.T) {
 	a.playerPage.split = 4
 	a.playerPage.active = 3
 	tt.Frame()
-	tt.ClickAt(320, 300)
+	tt.ClickAt(pt(320, 300))
 	tt.Frame()
 	if a.playerPage.active != 0 {
 		t.Fatalf("a click did not select the window: active %d", a.playerPage.active)
 	}
 	// A double click is the full-screen switch here, the way a player does it.
-	tt.ClickAt(320, 300)
+	tt.ClickCount(pt(320, 300), 2)
 	tt.Frame()
 	if !a.bareFull {
 		t.Fatal("a double click did not switch to full screen")

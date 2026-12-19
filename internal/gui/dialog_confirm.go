@@ -86,7 +86,7 @@ func (a *App) confirmView(onPeer bool) {
 	}
 	p := colors()
 	closeConfirm := a.closeConfirm
-	dialogCard(closeConfirm, 400, func() {
+	a.dialogCard(closeConfirm, 400, func() {
 		ui.Column().Children(func() {
 			dialogHeader(title, "", 400, closeConfirm)
 			ui.Row().Style(s.Padding(16), s.Gap(12), s.Align(s.Start)).Children(func() {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/capture"
@@ -149,30 +150,26 @@ const wallIdle = 2 * time.Second
 // duration; a live window shows a full bar and the time it has played.
 func (a *App) playerGridArea() {
 	c := ui.Current()
-	area := ui.Box().Style(s.Grow(1), s.Width(s.Fill))
+	area := ui.Box().Style(s.Grow(1), s.Width(s.Fill)).
+		OnPointerMove(func(x, y float32) { a.wallPointerMoved(x, y) }).
+		OnHover(func(in bool) { a.wallPointerHover(in) })
 	area.Children(func() {
-		areaRect := area.Bounds()
-		if areaRect.W > 0 {
-			a.playerOrigin = [2]float32{areaRect.X, areaRect.Y}
-		}
-		// TODO(mygo 1.0): PointerPosition is gone: .OnPointerMove(func(x, y float32) { … }), or X and Y of .OnPointer's ui.PointerEvent
-		x, y, over := area.PointerPosition()
-		now := c.Now()
-		if over {
-			if !a.wallPointerOn || x != a.wallPointerX || y != a.wallPointerY {
-				a.wallPointerAt = now
+		// The layout is not settled while the view is built: read where the
+		// picture area landed after the frame paints, for the next one.
+		ui.AfterFrame(func() {
+			if r := area.Bounds(); r.W > 0 {
+				a.playerOrigin = [2]float32{r.X, r.Y}
+				a.playerAreaW = r.W
 			}
-			a.wallPointerOn = true
-			a.wallPointerX, a.wallPointerY = x, y
-		} else {
-			a.wallPointerOn = false
-		}
+		})
+		areaW := a.playerAreaW
+		now := c.Now()
+		over := a.wallPointerOn
 		near := over && now.Sub(a.wallPointerAt) < wallIdle
 		if near {
 			// Wake once more when the idle period is up, so the bar hides even
 			// with the pointer resting still on the picture.
-			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-			c.After(wallIdle - now.Sub(a.wallPointerAt))
+			a.wakeAfter(wallIdle - now.Sub(a.wallPointerAt))
 		}
 		// A key seek wakes the bar as if the pointer had moved: the arrows are
 		// how a film is scrubbed without reaching for the mouse.
@@ -195,7 +192,7 @@ func (a *App) playerGridArea() {
 		if a.transportInToolbar() {
 			return
 		}
-		w := areaRect.W
+		w := areaW
 		// The capsule keeps the picture visible on both sides: three fifths of
 		// the wall, and never wider than a player window's own bar.
 		width := w * 0.60
@@ -211,9 +208,6 @@ func (a *App) playerGridArea() {
 		// 44 clears the bottom row's own label and switches, so the transport
 		// never sits on top of the controls the pointer came for.
 		a.transportWidth = width
-		// TODO(mygo 1.0): .Left((w - width) / 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Width(width) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Opacity(alpha) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(s.Position(s.Absolute), s.Left((w-width)/2), s.Width(width), s.Bottom(44), s.Opacity(alpha)).Children(func() {
 			cell := &a.playerPage.cells[target]
 			switch {
@@ -247,8 +241,13 @@ func (a *App) playerGrid() {
 	if a.bareMode || a.gridFullScreen {
 		pad, gap = 0, 0
 	}
-	a.gridEnter = a.gridSplitSeen != a.playerPage.split
-	a.gridSplitSeen = a.playerPage.split
+	if a.gridSplitSeen != a.playerPage.split {
+		a.gridSplitSeen = a.playerPage.split
+		a.gridEnterAt = ui.Current().Now()
+		a.gridEnter = true
+	} else {
+		a.gridEnter = false
+	}
 	// The grid takes the page above the docked control bar; the transport
 	// floats over the foot while the pointer is moving over the pictures.
 	// TODO(mygo 1.0): .Background(a.stageFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -275,9 +274,9 @@ func (a *App) playerCellView(i int) {
 	// up with an error — frees the cell here, on the main thread, before this
 	// frame paints it, and starts the reconnect that keeps the window alive.
 	if cell.state == cellPlaying && cell.video != nil {
-		if err := cell.video.Err(); err != nil {
+		if err := ui.Untrack(cell.video.Err); err != nil {
 			a.playerCellFailed(i, err)
-		} else if cell.video.Ended() {
+		} else if ui.Untrack(cell.video.Ended) {
 			// Only a finished play ends the cell; a paused one keeps its picture,
 			// its transport and its place.
 			a.playerCellFailed(i, errStreamEnded)
@@ -291,43 +290,99 @@ func (a *App) playerCellView(i int) {
 	if a.bareMode || a.gridFullScreen {
 		radius = 0
 	}
-	// TODO(mygo 1.0): .Background(a.cellBed(cell)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	box := ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(a.cellBed(cell)), s.Radius(radius), s.Overflow(s.Clip), s.Cursor(s.CursorPointer)).
-		OnClick(func() { a.selectPlayerCell(i) })
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	hovered := box.Hovered()
+	attrs := []s.Attr{s.Grow(1), s.Height(s.Fill), s.Background(a.cellBed(cell)), s.Radius(radius), s.Overflow(s.Clip), s.Cursor(s.CursorPointer)}
 	// A jump from the event panel flashes the window, so the operator can find
 	// the one an entry named.
 	if a.flashCell == i {
 		if time.Now().Before(a.flashUntil) {
-			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-			box.Border(2, p.liveTag)
-			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-			c.After(time.Until(a.flashUntil))
+			attrs = append(attrs, s.BorderWidth(2), s.BorderColor(p.liveTag))
+			a.wakeAfter(time.Until(a.flashUntil))
 		} else {
 			a.flashCell = -1
 		}
 	}
 	// A new split slides its slots up into place once, 5px over a quarter second.
-	if a.gridEnter {
-		// TODO(mygo 1.0): animations keyed on an element are gone: Jump, Velocity and Settled are methods of the *ui.Animated made once (see docs/ui/migration.md#animation)
-		box.Jump("cellin", 5)
+	if !a.gridEnterAt.IsZero() {
+		elapsed := c.Now().Sub(a.gridEnterAt)
+		if elapsed < 250*time.Millisecond {
+			prog := float32(elapsed) / float32(250*time.Millisecond)
+			if prog < 0 {
+				prog = 0
+			}
+			attrs = append(attrs, s.Translate(0, 5*(1-prog)))
+			a.wakeAfter(250*time.Millisecond - elapsed)
+		} else {
+			a.gridEnterAt = time.Time{}
+		}
 	}
-	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-	if dy := box.AnimateTo("cellin", 0, ui.Animation{Duration: 250 * time.Millisecond}); dy != 0 {
-		// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-		box.Translate(0, dy)
-	}
-	dropOver := false
-	// TODO(mygo 1.0): ui.DragOver is gone: use el.OnDragOver(func(v T, over bool) { … })
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if over, ok := ui.DragOver[sourceDrag](box); ok && over != "" {
-		dropOver = true
-	}
+	hovered := a.cellHover[i]
+	dropOver := a.cellDropOver == i
+	box := ui.Box().Style(attrs...).
+		OnHover(func(in bool) {
+			a.cellHover[i] = in
+			a.invalidateSoon()
+		}).
+		OnPointer(func(ev ui.PointerEvent) {
+			switch ev.Kind {
+			case ui.PointerPress:
+				if ev.Button == 1 {
+					// The context menu opens where the press was, on the cell
+					// that was clicked.
+					a.selectPlayerCell(i)
+					st.cellMenuFor = i
+					st.cellMenuX, st.cellMenuY = ev.X, ev.Y
+					st.cellMenuOpen = true
+					a.invalidate()
+				}
+			case ui.PointerRelease:
+				if ev.Button != 0 {
+					return
+				}
+				now := ui.Current().Now()
+				dbl := ev.Clicks >= 2 ||
+					(a.lastClickCell == i && !a.lastClickAt.IsZero() && now.Sub(a.lastClickAt) <= 400*time.Millisecond)
+				a.lastClickCell, a.lastClickAt = i, now
+				if dbl {
+					// A window that has an address but no picture starts on a
+					// double click; 播放模式 gives the gesture to full screen.
+					if a.bareMode {
+						a.toggleBareFullScreen()
+					} else if (cell.state == cellEmpty || cell.state == cellError) &&
+						strings.TrimSpace(cell.addr) != "" {
+						a.playPlayerCell(i)
+						a.invalidate()
+					}
+					return
+				}
+				a.selectPlayerCell(i)
+			}
+		}).
+		OnDragOver(func(v sourceDrag, over bool) {
+			if over && v != "" {
+				a.cellDropOver = i
+			} else if a.cellDropOver == i {
+				a.cellDropOver = -1
+			}
+			a.invalidate()
+		}).
+		OnDrop(func(v sourceDrag, at ui.Point) {
+			if a.cellDropOver == i {
+				a.cellDropOver = -1
+			}
+			if v != "" {
+				a.assignSourceToCell(string(v), i)
+			}
+		}).
+		OnDataDrop(fileDropOptions(), func(drop transfer.Drop) {
+			if a.lib.importOpen {
+				return
+			}
+			if paths, err := drop.Data.Files(); err == nil && len(paths) > 0 {
+				a.dropFiles(paths, i)
+			}
+		})
 	box = box.Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if hovered {
-			// TODO(mygo 1.0): .Background(s.Palette.Text.Alpha(0.05)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0), s.Background(s.Palette.
 				Text.Alpha(0.05))).IgnoreInput(true)
 		}
@@ -344,7 +399,6 @@ func (a *App) playerCellView(i int) {
 		//
 		// 录像在窗口右上角常显：操作员不用找按钮就能看到，hover 操作退到下一行，
 		// 两者不抢角落。播放模式同样显示——录像正在发生，与界面chrome无关。
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if cell.recording {
 			ui.Row().Style(s.Position(s.Absolute), s.Right(6), s.Top(6), s.Gap(5), s.Align(s.Center)).IgnoreInput(true).Children(func() {
 				dot(s.Hex("#ff453a"), 7)
@@ -359,7 +413,6 @@ func (a *App) playerCellView(i int) {
 		playing := cell.state == cellPlaying && !cell.paused
 		// The picked window states itself with one 6px dot of the accent while
 		// it plays; the brackets around it say which window is picked.
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !showedLevel && playing && i == st.active {
 			ui.Box().Style(s.Position(s.Absolute), s.Left(8), s.Top(8), s.Width(6), s.Height(6), s.Radius(999), s.Background(s.Palette.
 				Accent)).IgnoreInput(true)
@@ -367,9 +420,7 @@ func (a *App) playerCellView(i int) {
 		// The sound follows one window: a small speaker and a green dot in the
 		// free top-right corner, gone while the pointer is on the window so the
 		// hover actions own that corner alone.
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if !showedLevel && st.audioOn && i == st.audioFocus && cell.audio && playing && !box.Hovered() {
+		if !showedLevel && st.audioOn && i == st.audioFocus && cell.audio && playing && !hovered {
 			ui.Row().Style(s.Position(s.Absolute), s.Right(8), s.Top(7), s.Gap(4), s.Align(s.Center)).
 				IgnoreInput(true).Children(func() {
 				icon("volume", 13, s.RGBA(255, 255, 255, 0.8))
@@ -379,7 +430,6 @@ func (a *App) playerCellView(i int) {
 		// The name is plain text on the picture with one soft shadow behind it —
 		// no chip, no seal. A slot with no picture wears the panel's muted ink
 		// instead, where white would paint nothing on paper.
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if cell.sourceName != "" {
 			ink, shade := s.RGBA(255, 255, 255, 0.78), s.RGBA(0, 0, 0, 0.7)
 			if !a.cellShowsPicture(cell) {
@@ -387,7 +437,7 @@ func (a *App) playerCellView(i int) {
 			}
 			meta := ""
 			if cell.local && cell.video != nil {
-				if d := cell.video.Duration(); d > 0 {
+				if d := ui.Untrack(cell.video.Duration); d > 0 {
 					meta = mediaClock(d)
 				}
 			}
@@ -402,11 +452,9 @@ func (a *App) playerCellView(i int) {
 		// an idle wall is nothing but pictures. Sound moved to the floating
 		// transport, which controls whichever window is selected.
 		want := float32(0)
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		if box.Hovered() {
+		if hovered {
 			want = 1
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if strings.TrimSpace(cell.addr) != "" || cell.sourceID != "" {
 			// A recording occupies the corner's first row, so the hover actions
 			// drop down a row rather than paint under the always-on badge.
@@ -415,11 +463,8 @@ func (a *App) playerCellView(i int) {
 			if cell.recording {
 				topY = 32
 			}
-			top := ui.Box().Style(s.Position(s.Absolute), s.Right(6), s.Top(topY))
-			op := top.AnimateTo("acts", want, ui.Animation{Duration: 150 * time.Millisecond})
-			// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-			top.Style(ui.LiveOpacity(op)).IgnoreInput(op < 0.05)
-			if op > 0.01 {
+			top := ui.Box().Style(s.Position(s.Absolute), s.Right(6), s.Top(topY), s.Opacity(want)).IgnoreInput(want < 0.05)
+			if want > 0.01 {
 				top.Children(func() {
 					ui.Row().Style(s.Gap(4)).Children(func() {
 						// 多画面全屏 already owns the screen, so a per-window 全屏
@@ -456,12 +501,8 @@ func (a *App) playerCellView(i int) {
 		if a.gridFullScreen {
 			botY = 38
 		}
-		bot := ui.Box().Style(s.Position(s.Absolute), s.Right(6), s.Bottom(botY))
-		bop := bot.AnimateTo("acts", want, ui.Animation{Duration: 150 * time.Millisecond})
-		// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-		bot.Style(ui.LiveOpacity(bop)).IgnoreInput(bop < 0.05)
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if bop > 0.01 {
+		bot := ui.Box().Style(s.Position(s.Absolute), s.Right(6), s.Bottom(botY), s.Opacity(want)).IgnoreInput(want < 0.05)
+		if want > 0.01 {
 			bot.Children(func() {
 				ui.Row().Style(s.Gap(4)).Children(func() {
 					shotTip := T("wall.snapshotHint")
@@ -495,54 +536,8 @@ func (a *App) playerCellView(i int) {
 				})
 		}
 	})
-	// A window that has an address but no picture starts on a double click; the
-	// menu's 开始播放 and the play link still work, but the wall reads like a
-	// player when double clicking it plays. 播放模式 gives the gesture to the
-	// full screen switch instead, as a player window does.
-	// TODO(mygo 1.0): DoubleClicked() is gone: use .OnPointer and the event's click count
-	if a.bareMode {
-		// TODO(mygo 1.0): DoubleClicked() is gone: use .OnPointer and the event's click count
-		if box.DoubleClicked() {
-			a.toggleBareFullScreen()
-		}
-	} else if box.DoubleClicked() && (cell.state == cellEmpty || cell.state == cellError) &&
-		strings.TrimSpace(cell.addr) != "" {
-		a.playPlayerCell(i)
-		a.invalidate()
-	}
-	// A row dragged from the play list lands here and replaces this window's
-	// source, swapping with the slot the source came from.
-	// TODO(mygo 1.0): ui.Drop is gone: use el.OnDrop(func(v T, at ui.Point) { … })
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if id, ok := ui.Drop[sourceDrag](box); ok {
-		a.assignSourceToCell(string(id), i)
-	}
-	// A video file dropped on this window plays here; the rest joins the library.
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if !a.lib.importOpen {
-		// TODO(mygo 1.0): ui.DropData is gone: use .OnDataDrop(options, func(d transfer.Drop) { … })
-		if drop, ok := ui.DropData(box, fileDropOptions()); ok {
-			if paths, err := drop.Data.Files(); err == nil && len(paths) > 0 {
-				a.dropFiles(paths, i)
-			}
-		}
-	}
 	// The context menu works in 播放模式 too: the cell is clickable anyway, and
 	// the menu is where 停止并释放 and 流信息 live for a mouse-only viewer.
-	// TODO(mygo 1.0): RightClicked() is gone: use .ContextMenu or .OnPointer
-	if box.RightClicked() {
-		a.selectPlayerCell(i)
-		st.cellMenuFor = i
-		// The menu opens where the press was, not at the cell's corner.
-		// TODO(mygo 1.0): PointerPosition is gone: .OnPointerMove(func(x, y float32) { … }), or X and Y of .OnPointer's ui.PointerEvent
-		if x, y, over := box.PointerPosition(); over {
-			st.cellMenuX, st.cellMenuY = x, y
-		} else {
-			st.cellMenuX, st.cellMenuY = 0, 0
-		}
-		st.cellMenuOpen = true
-		a.invalidate()
-	}
 	if st.cellMenuOpen && st.cellMenuFor == i {
 		a.cellMenuAt(box, i)
 	}
@@ -584,8 +579,7 @@ func (a *App) cellBrackets(i int, radius float32) {
 	// transient: a click raises it for a moment, then it clears like the bar.
 	listed := a.listedHighlight(i)
 	if listed {
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(time.Until(a.listedUntil))
+		a.wakeAfter(time.Until(a.listedUntil))
 	}
 	// A listed window ignores the pointer (the operator is over the panel); any
 	// other window rides the transport's opacity, so the mark clears with the bar
@@ -596,13 +590,9 @@ func (a *App) cellBrackets(i int, radius float32) {
 	} else if i == st.active {
 		want = a.chromeAlpha
 	}
-	t := c.Theme()
-	ov := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0)).IgnoreInput(true)
-	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-	op := ov.AnimateTo("brk", want, ui.Animation{Duration: 200 * time.Millisecond})
-	// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-	ov.Style(ui.LiveOpacity(op))
-	if op <= 0.01 {
+	t := ui.Untrack(c.Theme)
+	ov := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Opacity(want)).IgnoreInput(true)
+	if want <= 0.01 {
 		return
 	}
 	shadow, sx, sy := s.RGBA(0, 0, 0, 0.55), float32(0), float32(1)
@@ -659,26 +649,8 @@ func (a *App) cellBrackets(i int, radius float32) {
 // cellMenuAt is the wall cell's right-click menu; 添加源 opens the import dialog
 // with this window as its target.
 func (a *App) cellMenuAt(anchor ui.Element, i int) {
-	c := ui.Current()
 	st := &a.playerPage
 	cell := &st.cells[i]
-	// The panel opens at the press point, kept inside the window so it never
-	// lands past the bottom edge.
-	x, y := st.cellMenuX, st.cellMenuY
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	w, h := c.Size()
-	if x > w-200 {
-		x = w - 200
-	}
-	if y > h-320 {
-		y = h - 320
-	}
-	if x < 0 {
-		x = 0
-	}
-	if y < 0 {
-		y = 0
-	}
 	// Rows are built the same way the menu bar's drop-downs are, so a right
 	// click reads like 视频 → 流信息 and not like a second menu style. The icons
 	// are the menu's own, so both menus read as one system.
@@ -719,15 +691,8 @@ func (a *App) cellMenuAt(anchor ui.Element, i int) {
 			a.clearPlayerCell(i)
 		}},
 	)
-	surface := popoverSurface(190, func() { a.menuDrop(items) })
-	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep st.cellMenuOpen in a *ui.Signal and pass it
-	ui.PopoverBase(anchor, &st.cellMenuOpen, func(panel ui.Element) {
-		surface(panel)
-		// TODO(mygo 1.0): .Top is an attribute now: put s.Top(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Left is an attribute now: put s.Left(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .AttachTo is not in 1.0: see docs/ui/migration.md
-		panel.AttachTo(anchor, s.AnchorTopLeft, s.AnchorTopLeft).Left(x).Top(y)
-	})
+	ui.PopoverBase(anchor, a.boolSig(&st.cellMenuOpen), popoverSurface(190, func() { a.menuDrop(items) }),
+		ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 2})
 	if !st.cellMenuOpen {
 		st.cellMenuFor = -1
 	}
@@ -739,23 +704,23 @@ func (a *App) cellMenuAt(anchor ui.Element, i int) {
 func (a *App) playerCellButton(name, label, tip string, active, disabled bool, fn func()) ui.Element {
 	ink := s.RGBA(255, 255, 255, 0.85)
 	bg := s.RGBA(0, 0, 0, 0.5)
-	cursor := s.CursorPointer
-	e := ui.ButtonBase().Style(s.Width(22), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Background(bg), s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.10))).Label(label).Tooltip(tip)
+	attrs := []s.Attr{s.Width(22), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Background(bg), s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.10))}
 	if disabled {
-		cursor = s.CursorDefault
-		// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-		e = e.Style(ui.LiveOpacity(0.35)).Disabled(true)
+		attrs = append(attrs, s.Opacity(0.35), s.Cursor(s.CursorDefault))
 	} else {
-		e = e.OnClick(fn)
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		if e.Hovered() || active {
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			e = e.Background(s.RGBA(255, 255, 255, 0.16))
+		attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.16))))
+		if active {
+			attrs = append(attrs, s.Background(s.RGBA(255, 255, 255, 0.16)))
 			ink = s.Hex("#ffffff")
 		}
 	}
-	// TODO(mygo 1.0): .Cursor is an attribute now: put s.Cursor(…) in the element's Style, given a signal or a function of the state
-	return e.Cursor(cursor).Children(func() { icon(name, 13, ink) })
+	e := ui.ButtonBase().Style(attrs...).Label(label).Tooltip(tip)
+	if disabled {
+		e = e.Disabled(true)
+	} else {
+		e = e.OnClick(fn)
+	}
+	return e.Children(func() { icon(name, 13, ink) })
 }
 
 // playerCellStage draws the state layer an empty or waking slot shows.
@@ -883,7 +848,6 @@ func (a *App) cellLink(label string, fn func()) {
 // strip; the transport itself floats over the pictures only while the pointer
 // is there, so it never shares this row.
 func (a *App) playerToolbar() {
-	c := ui.Current()
 	st := &a.playerPage
 	tools := func() {
 		a.splitTool()
@@ -915,8 +879,7 @@ func (a *App) playerToolbar() {
 		// so the clock does not repeat it. It asks for the next second boundary
 		// so the hand moves even on a still wall.
 		now := time.Now()
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(time.Second - now.Sub(now.Truncate(time.Second)))
+		a.wakeAfter(time.Second - now.Sub(now.Truncate(time.Second)))
 		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(0, 6)).Children(func() {
 			dot(s.Hex("#30d158"), 4)
 			ui.Text(now.Format("15:04:05")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
@@ -927,18 +890,13 @@ func (a *App) playerToolbar() {
 		if !a.treeVisible {
 			listTip = T("wall.showPlaylist")
 		}
-		lb := ui.ButtonBase().Style(s.Height(26), s.Width(30), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)).Tooltip(listTip)
+		lbAttrs := []s.Attr{s.Height(26), s.Width(30), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(colors().wash))}
 		listInk := s.Palette.TextMuted
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 		if a.treeVisible {
 			listInk = s.Palette.Accent
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			lb = lb.Background(s.Palette.Accent.Alpha(0.10))
-		} else if lb.Hovered() {
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			lb = lb.Background(colors().wash)
-			listInk = s.Palette.Text
+			lbAttrs = append(lbAttrs, s.Background(s.Palette.Accent.Alpha(0.10)))
 		}
+		lb := ui.ButtonBase().Style(lbAttrs...).Tooltip(listTip)
 		lb.OnClick(a.toggleTreeVisible).Children(func() {
 			icon("list", 13, listInk)
 		})
@@ -962,23 +920,18 @@ func (a *App) playerToolbar() {
 // the cell, like the patrol ring.
 func toolbarTool(name, tip string, on bool, fn func(), extra ...func()) ui.Element {
 	ink := s.Palette.TextMuted
-	e := ui.ButtonBase().Style(s.Height(26), s.Width(30), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)).Tooltip(tip).OnClick(fn)
+	w := float32(30)
 	if len(extra) > 0 {
 		// The countdown ring rides in the cell; it is part of the layout in
 		// either state, so turning the carousel on never shifts the strip.
-		// TODO(mygo 1.0): .Width is an attribute now: put s.Width(…) in the element's Style, given a signal or a function of the state
-		e = e.Width(34)
+		w = 34
 	}
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+	attrs := []s.Attr{s.Height(26), s.Width(w), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(colors().wash))}
 	if on {
 		ink = s.Palette.Accent
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		e = e.Background(s.Palette.Accent.Alpha(0.10))
-	} else if e.Hovered() {
-		ink = s.Palette.Text
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		e = e.Background(colors().wash)
+		attrs = append(attrs, s.Background(s.Palette.Accent.Alpha(0.10)))
 	}
+	e := ui.ButtonBase().Style(attrs...).Tooltip(tip).OnClick(fn)
 	return e.Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			icon(name, 13, ink)
@@ -1025,13 +978,12 @@ func (a *App) patrolRing() {
 // a caret that opens a menu of the eight splits, instead of a framed select.
 func (a *App) splitTool() {
 	ink := s.Palette.TextMuted
-	btn := ui.ButtonBase().Style(s.Height(26), s.Padding(0, 8), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(s.Palette.
-		Border)).Tooltip(T("menu.splitPresets"))
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if btn.Hovered() || a.splitOpen {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		btn = btn.Background(colors().wash)
+	attrs := []s.Attr{s.Height(26), s.Padding(0, 8), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(s.Palette.
+		Border), s.Hover(s.Background(colors().wash))}
+	if a.splitOpen {
+		attrs = append(attrs, s.Background(colors().wash))
 	}
+	btn := ui.ButtonBase().Style(attrs...).Tooltip(T("menu.splitPresets"))
 	btn = btn.OnClick(func() {
 		a.splitOpen = !a.splitOpen
 		a.invalidate()
@@ -1042,10 +994,7 @@ func (a *App) splitTool() {
 			icon("down", 10, s.Palette.TextMuted)
 		})
 	})
-	open := a.splitOpen
-	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-	ui.PopoverBase(btn, &open, popoverSurface(160, func() { a.splitDrop() }))
-	a.splitOpen = open
+	ui.PopoverBase(btn, a.boolSig(&a.splitOpen), popoverSurface(160, func() { a.splitDrop() }))
 }
 
 // splitDrop lists the eight grids with the current one ticked.
@@ -1054,12 +1003,11 @@ func (a *App) splitDrop() {
 		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, n := range playerSplits {
 			n := n
-			item := ui.ButtonBase().Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Cursor(s.CursorPointer))
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			if a.playerPage.split == n || item.Hovered() {
-				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-				item = item.Background(colors().wash)
+			itemAttrs := []s.Attr{s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Cursor(s.CursorPointer), s.Hover(s.Background(colors().wash))}
+			if a.playerPage.split == n {
+				itemAttrs = append(itemAttrs, s.Background(colors().wash))
 			}
+			item := ui.ButtonBase().Style(itemAttrs...)
 			item.OnClick(func() {
 				a.splitOpen = false
 				a.setPlayerSplit(n)

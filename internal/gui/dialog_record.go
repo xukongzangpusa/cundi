@@ -89,13 +89,13 @@ func (a *App) pickRecordDir() {
 // recordDirView 是录像目录对话框：当前文件夹、字段旁的系统选择按钮，以及
 // 空即默认的规则说明。
 func (a *App) recordDirView() {
-	dialogCard(a.closeRecordDirDialog, 480, func() {
+	a.dialogCard(a.closeRecordDirDialog, 480, func() {
 		ui.Column().Children(func() {
 			dialogHeader(T("dialog.recordDirTitle"), T("dialog.recordDirHint"), 480, a.closeRecordDirDialog)
 			ui.Column().Style(s.Padding(14), s.Gap(10)).Children(func() {
 				row := ui.Row().Style(s.Gap(8), s.Align(s.Center))
 				row.Children(func() {
-					dialogInput(&a.recordDirText, T("dialog.recordDirPlaceholder"), func() {
+					a.dialogInput(&a.recordDirText, T("dialog.recordDirPlaceholder"), func() {
 						a.applyRecordDirDialog()
 					}).Style(s.Width(s.Fill))
 					dialogButton(T("dialog.chooseFolder"), func() { a.pickRecordDir() })

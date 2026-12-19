@@ -43,7 +43,7 @@ func (a *App) propsView() {
 		{T("info.decoding"), decodeUseLabel(cell)},
 		{T("info.audio"), audioOutputLabel(a, cell)},
 	}
-	dialogCard(a.closeProps, 420, func() {
+	a.dialogCard(a.closeProps, 420, func() {
 		ui.Column().Children(func() {
 			dialogHeader(T("info.windowProps"), T("info.windowPropsSub"), 420, a.closeProps)
 			ui.Column().Style(s.Padding(14), s.Gap(10)).Children(func() {

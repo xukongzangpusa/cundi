@@ -52,16 +52,19 @@ func TestToolbarToolsStayIconOnly(t *testing.T) {
 		rest[tip] = b
 	}
 	for _, w := range words {
-		if tt.HasText(w) {
+		if tt.HasExactText(w) {
 			t.Fatalf("%q is written on the strip\ntexts: %v", w, tt.Texts())
 		}
 	}
 	for _, tip := range tips {
 		b := rest[tip]
-		tt.Move(b.X+b.W/2, b.Y+b.H/2)
+		tt.MoveTo(pt(b.X+b.W/2, b.Y+b.H/2))
 		tt.Frame()
 		for _, w := range words {
-			if tt.HasText(w) {
+			// The hover tip names the tool (停止全部), so the word itself
+			// would match as a substring; the tool's own label is the whole
+			// word, which the strip must not paint.
+			if tt.HasExactText(w) {
 				t.Fatalf("hovering %q wrote %q\ntexts: %v", tip, w, tt.Texts())
 			}
 		}
@@ -73,7 +76,7 @@ func TestToolbarToolsStayIconOnly(t *testing.T) {
 		}
 	}
 	b := rest[tips[3]]
-	tt.Move(b.X+b.W/2, b.Y+b.H/2)
+	tt.MoveTo(pt(b.X+b.W/2, b.Y+b.H/2))
 	tt.Frame()
 	shot(t, tt, "toolbar-icons")
 }
@@ -403,9 +406,9 @@ func TestPlayerCellAudioControl(t *testing.T) {
 			// bring it in over the first one before looking for them.
 			idx := 0
 			if r, ok := tt.Find("Cundi"); ok {
-				tt.Move(r.X+r.W/2, r.Y+r.H/2)
+				tt.MoveTo(pt(r.X+r.W/2, r.Y+r.H/2))
 			} else {
-				tt.Move(w/2, h/2)
+				tt.MoveTo(pt(w/2, h/2))
 			}
 			// The bar fades in at the reference player's quarter-second pace, so
 			// let the fade land before looking for its switches.
@@ -513,7 +516,7 @@ func TestTransportShots(t *testing.T) {
 		tt.Frame()
 		if !a.transportInToolbar() {
 			// The floating capsule only wakes on a pointer move.
-			tt.Move(a.playerOrigin[0]+40, a.playerOrigin[1]+40)
+			tt.MoveTo(pt(a.playerOrigin[0]+40, a.playerOrigin[1]+40))
 			tt.Advance(320 * time.Millisecond)
 			tt.Frame()
 		}
@@ -543,7 +546,7 @@ func TestBareTransportDocksAndFades(t *testing.T) {
 
 	tt := ui.NewTester(a.View, 1280, 800)
 	tt.Frame()
-	tt.Move(640, 300)
+	tt.MoveTo(pt(640, 300))
 	tt.Advance(320 * time.Millisecond)
 	tt.Frame()
 	shot(t, tt, "transport-bare-64")
@@ -579,10 +582,10 @@ func TestToolbarTransportKeepsDenseCellsClickable(t *testing.T) {
 	x, y, cw, ch := wallCellRect(a, areaW, areaH, want)
 	cx := (a.playerOrigin[0] + x + cw/2) * zoom
 	cy := (a.playerOrigin[1] + y + ch/2) * zoom
-	tt.Move(cx, cy)
+	tt.MoveTo(pt(cx, cy))
 	tt.Advance(320 * time.Millisecond)
 	tt.Frame()
-	tt.ClickAt(cx, cy)
+	tt.ClickAt(pt(cx, cy))
 	tt.Frame()
 	if a.playerPage.active != want {
 		t.Fatalf("active = %d after clicking window %d, want %d", a.playerPage.active, want+1, want)
@@ -658,21 +661,21 @@ func TestSelectionBracketsRideTheTransport(t *testing.T) {
 	}
 	// Pointer over slot 1, NOT the picked slot 0: the brackets still name slot 0.
 	ox, oy := a.playerOrigin[0], a.playerOrigin[1]
-	tt.Move(ox+700, oy+60)
+	tt.MoveTo(pt(ox+700, oy+60))
 	tt.Advance(320 * time.Millisecond)
 	tt.Frame()
 	if !lit() {
 		t.Fatal("pointer over an unselected slot did not bring up the picked brackets")
 	}
 	// Leaving the picture area clears them at the transport's pace.
-	tt.Move(ox+700, oy-40)
+	tt.MoveTo(pt(ox+700, oy-40))
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
 	if lit() {
 		t.Fatal("brackets stayed lit after the pointer left the pictures")
 	}
 	// Resting still on the pictures hides them too, exactly like the bar.
-	tt.Move(ox+700, oy+60)
+	tt.MoveTo(pt(ox+700, oy+60))
 	tt.Advance(320 * time.Millisecond)
 	tt.Frame()
 	if !lit() {

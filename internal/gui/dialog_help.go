@@ -53,7 +53,7 @@ func (a *App) helpView() {
 	if !a.cfg.UI.TreeRight {
 		side = T("layout.left")
 	}
-	dialogCard(func() { a.helpOpen = false; a.invalidate() }, 640, func() {
+	a.dialogCard(func() { a.helpOpen = false; a.invalidate() }, 640, func() {
 		ui.Column().Style(s.Height(dialogHeight(620))).Children(func() {
 			dialogHeader(T("help.title"), T("help.subtitle"), 640, func() { a.helpOpen = false; a.invalidate() })
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
@@ -118,7 +118,7 @@ func (a *App) contactView() {
 		{T("about.email"), "459685578@qq.com"},
 		{T("about.wechat"), "xukongzangpusa141319"},
 	}
-	dialogCard(func() { a.contactOpen = false; a.invalidate() }, 460, func() {
+	a.dialogCard(func() { a.contactOpen = false; a.invalidate() }, 460, func() {
 		ui.Column().Children(func() {
 			dialogHeader(T("about.contact"), T("about.feedbackHint"), 460, func() { a.contactOpen = false; a.invalidate() })
 			ui.Column().Style(s.Padding(14)).Children(func() {
@@ -146,7 +146,7 @@ func (a *App) aboutView() {
 		{T("about.author"), "xukongzangpusa"},
 		{T("about.email"), "459685578@qq.com"},
 	}
-	dialogCard(func() { a.aboutOpen = false; a.invalidate() }, 420, func() {
+	a.dialogCard(func() { a.aboutOpen = false; a.invalidate() }, 420, func() {
 		ui.Column().Children(func() {
 			dialogHeader(T("about.title"), T("about.desc"), 420, func() { a.aboutOpen = false; a.invalidate() })
 			ui.Column().Style(s.Padding(14)).Children(func() {

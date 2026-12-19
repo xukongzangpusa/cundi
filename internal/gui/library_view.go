@@ -36,7 +36,7 @@ func (a *App) libraryPanel() {
 			})
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Padding(6, 6, 4, 6)).Children(func() {
-			searchInput(&st.keyword, T("library.search"), a.noteLibrarySearch)
+			a.searchInput(&st.keyword, T("library.search"), a.noteLibrarySearch)
 		})
 		a.libraryList()
 		a.libraryActions()
@@ -56,10 +56,10 @@ func (a *App) libraryList() {
 	}
 	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if st.mode == "tree" {
-		ui.ScrollView().Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
-			ui.Column().Style(style.Padding(2, 6), style.Gap(1)).Children(func() {
-				a.libraryTree()
-			})
+		// The tree is a virtualized list and scrolls itself, so it fills the
+		// panel directly rather than sitting inside a scroll view's column.
+		ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Height(style.Fill), style.Padding(2, 6), style.Gap(1)).Children(func() {
+			a.libraryTree()
 		})
 		return
 	}
@@ -72,7 +72,7 @@ func (a *App) libraryList() {
 			ui.Row().Style(style.Height(26), style.Width(style.Fill), style.Padding(0, 10), style.Align(style.Center)).Children(func() {
 				ui.Text(T("library.group")).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
 			})
-			ui.ScrollView().Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
+			a.scrollView().Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
 				ui.Column().Style(style.Padding(2, 0)).Children(func() {
 					for _, g := range st.groups {
 						a.libraryGroupRow(g)
@@ -89,7 +89,7 @@ func (a *App) libraryList() {
 				ui.Text(name).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 				ui.Textf(T("frag.countItems"), count).Style(style.FontSize(10.5), style.TextColor(style.Palette.TextMuted))
 			})
-			ui.ScrollView().Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
+			a.scrollView().Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
 				ui.Column().Style(style.Padding(2, 0)).Children(func() {
 					if len(st.sources) == 0 {
 						emptyState(T("library.emptyGroup"))
@@ -104,69 +104,93 @@ func (a *App) libraryList() {
 	})
 }
 
+type libNode struct {
+	key   string
+	group *data.MediaGroup
+	src   *data.MediaSource
+	kids  []libNode
+}
+
 func (a *App) libraryTree() {
 	st := &a.lib
+	if a.treeOpen == nil {
+		keys := make([]string, 0, len(st.open))
+		for id, on := range st.open {
+			if on {
+				keys = append(keys, "g:"+id)
+			}
+		}
+		a.treeOpen = ui.NewSet(keys...)
+	}
+	// Keep the persisted open map in step with the tree's set.
+	for _, g := range st.groups {
+		st.open[g.ID] = a.treeOpen.PeekHas("g:" + g.ID)
+	}
+	nodes := make([]libNode, 0, len(st.groups))
+	for _, g := range st.groups {
+		g := g
+		n := libNode{key: "g:" + g.ID, group: &g}
+		for _, src := range st.members[g.ID] {
+			src := src
+			n.kids = append(n.kids, libNode{key: "s:" + src.ID, src: &src})
+		}
+		nodes = append(nodes, n)
+	}
 	// The pick wears one row even when the same source sits in several groups:
 	// the first visible copy takes it. A row inside a collapsed branch never
 	// claims the mark, or the one on screen would lose it to a hidden twin.
 	marked := false
-	ui.Tree(func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		for _, g := range st.groups {
-			g := g
-			prevOpen := st.open[g.ID]
-			open := prevOpen
-			// TODO(mygo 1.0): ui.TreeItem takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.TreeItem is gone: ui.Tree(roots, key, children, row) makes the tree from data, and what is open is .Expanded(set), a *ui.Set of keys
-			item := ui.TreeItem(groupLabel(g, st.counts[g.ID]), &open, func() {
-				for _, s := range st.members[g.ID] {
-					a.libraryTreeSource(s, prevOpen, &marked)
+	tree := ui.Tree(nodes,
+		func(n libNode) string { return n.key },
+		func(n libNode) []libNode { return n.kids },
+		func(n libNode, r ui.TreeRow) {
+			if n.group != nil {
+				g := *n.group
+				attrs := []style.Attr{style.Width(style.Fill), style.Height(22), style.Padding(0, 6), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Radius(4), style.Hover(style.Background(style.Palette.SurfaceHover))}
+				if st.groupID == g.ID {
+					attrs = append(attrs, style.Background(colors().wash))
 				}
-			}).Style(style.Cursor(style.CursorPointer))
-			// One click browses a group; only a double click loads it onto the wall.
-			switch {
-			case item.DoubleClicked():
-				a.showLibraryGroup(g.ID)
-				a.loadGroupToWall(g.ID)
-			case item.Clicked():
-				a.showLibraryGroup(g.ID)
+				el := ui.Row().Style(attrs...)
+				el.Children(func() {
+					ui.Text(groupLabel(g, st.counts[g.ID])).Style(style.FontSize(11.5), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+				})
+				// One click browses a group; only a double click loads it onto the wall.
+				rowPointer(el,
+					func() { a.showLibraryGroup(g.ID) },
+					func() { a.showLibraryGroup(g.ID); a.loadGroupToWall(g.ID) },
+					nil)
+				return
 			}
-			if open != prevOpen {
-				st.open[g.ID] = open
-				a.savePrefs()
+			src := *n.src
+			visible := r.Expanded() || true
+			_ = visible
+			attrs := []style.Attr{style.Width(style.Fill), style.Height(22), style.Padding(0, 6), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Radius(4), style.Hover(style.Background(style.Palette.SurfaceHover))}
+			if !marked && st.selected == src.ID {
+				attrs = append(attrs, style.Background(style.Palette.Selection))
+				marked = true
 			}
-		}
-	})
-}
-
-func (a *App) libraryTreeSource(s data.MediaSource, visible bool, marked *bool) {
-	st := &a.lib
-	// TODO(mygo 1.0): ui.TreeItem is gone: ui.Tree(roots, key, children, row) makes the tree from data, and what is open is .Expanded(set), a *ui.Set of keys
-	item := ui.TreeItem(s.Name, nil, nil).Style(style.Cursor(style.CursorPointer))
-	if visible && !*marked && st.selected == s.ID {
-		item = item.Background(style.Palette.Selection)
-		*marked = true
-	}
-	item = item.Drag(sourceDrag(s.ID))
-	switch {
-	case item.DoubleClicked():
-		a.playSourceInCell(s.ID, -1)
-	case item.Clicked():
-		// A leaf row selects on one click, like the pane rows; only the group
-		// labels load a wall, so a click here never restarts a stream. The window
-		// it starts from is remembered for the double click that may follow.
-		st.selected = s.ID
-		st.rowSrc, st.rowCell, st.rowAt = s.ID, a.playerPage.active, time.Now()
-		a.selectSourceCell(s.ID)
-		a.invalidate()
-	}
-	if item.RightClicked() {
-		st.selected = s.ID
-		st.menuFor = s.ID
-		st.menuOpen = true
-		a.invalidate()
-	}
-	sourceTip(item, s.Name, sourceAddress(s))
+			el := ui.Row().Style(attrs...)
+			el.Children(func() {
+				ui.Text(src.Name).Style(style.FontSize(11.5), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+			})
+			el = el.DragFrom(func() any { return sourceDrag(src.ID) })
+			sourceTip(el, src.Name, sourceAddress(src))
+			rowPointer(el,
+				func() {
+					st.selected = src.ID
+					st.rowSrc, st.rowCell, st.rowAt = src.ID, a.playerPage.active, time.Now()
+					a.selectSourceCell(src.ID)
+					a.invalidate()
+				},
+				func() { a.playSourceInCell(src.ID, -1) },
+				func() {
+					st.selected = src.ID
+					st.menuFor = src.ID
+					st.menuOpen = true
+					a.invalidate()
+				})
+		}).Expanded(a.treeOpen).Style(style.Grow(1), style.Width(style.Fill))
+	tree.Style(style.Grow(1), style.Width(style.Fill))
 }
 
 // groupName renders a group's display name. The two built-in groups are
@@ -190,31 +214,30 @@ func (a *App) libraryGroupRow(g data.MediaGroup) {
 	st := &a.lib
 
 	ink, countInk := style.Palette.TextMuted, style.Palette.TextMuted
-	row := ui.Row().Style(style.Width(style.Fill), style.Height(26), style.Padding(0, 7), style.Gap(5), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Radius(6))
+	attrs := []style.Attr{style.Width(style.Fill), style.Height(26), style.Padding(0, 7), style.Gap(5), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Radius(6)}
 	if st.groupID == g.ID {
 		// The row says "selected" with a wash of the accent, not a block of it:
 		// the label keeps the reading ink and the count takes the pigment, so a
 		// colour look tints this corner without painting the panel.
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		row, ink, countInk = row.Background(colors().wash), style.Palette.Text, style.Palette.Accent
+		attrs = append(attrs, style.Background(colors().wash))
+		ink, countInk = style.Palette.Text, style.Palette.Accent
 	}
+	row := ui.Row().Style(attrs...)
 	el := row.Children(func() {
 		ui.Text(groupName(g)).Style(style.FontSize(11.5), style.TextColor(ink), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 		ui.Textf("%d", st.counts[g.ID]).Style(style.FontSize(10.5), style.TextColor(countInk))
 	})
 	// One click browses a group; only a double click plays it onto the wall.
-	switch {
-	case el.DoubleClicked():
-		a.showLibraryGroup(g.ID)
-		a.loadGroupToWall(g.ID)
-	case el.Clicked():
-		a.showLibraryGroup(g.ID)
-	}
-	if !g.System && el.RightClicked() {
-		st.menuFor = "g:" + g.ID
-		st.menuOpen = true
-		a.invalidate()
-	}
+	rowPointer(el,
+		func() { a.showLibraryGroup(g.ID) },
+		func() { a.showLibraryGroup(g.ID); a.loadGroupToWall(g.ID) },
+		func() {
+			if !g.System {
+				st.menuFor = "g:" + g.ID
+				st.menuOpen = true
+				a.invalidate()
+			}
+		})
 	if st.menuOpen && st.menuFor == "g:"+g.ID {
 		a.groupMenuAt(el, g)
 	}
@@ -224,11 +247,11 @@ func (a *App) librarySourceRow(s data.MediaSource) {
 	st := &a.lib
 
 	p := colors()
-	row := ui.Row().Style(style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Radius(6))
+	attrs := []style.Attr{style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Radius(6), style.Hover(style.Background(p.wash))}
 	if st.selected == s.ID {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		row = row.Background(style.Palette.SurfacePressed)
+		attrs = append(attrs, style.Background(style.Palette.SurfacePressed))
 	}
+	row := ui.Row().Style(attrs...)
 	el := row.Children(func() {
 		dot(p.dotOff, 6)
 		ui.Text(s.Name).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
@@ -241,26 +264,25 @@ func (a *App) librarySourceRow(s data.MediaSource) {
 			ui.Text(label).Style(style.FontSize(9.5), style.TextColor(style.Palette.TextMuted), style.MaxWidth(58), style.SingleLine(true))
 		}
 	})
-	el = el.Drag(sourceDrag(s.ID))
+	el = el.DragFrom(func() any { return sourceDrag(s.ID) })
 	sourceTip(el, s.Name, sourceAddress(s))
-	switch {
-	case el.DoubleClicked():
-		a.playSourceInCell(s.ID, -1)
-	case el.Clicked():
-		// One click selects the row and the window showing it; the window it
-		// starts from is remembered for the double click that may follow. The list
-		// never scrolls itself here: the row is already under the pointer.
-		st.selected = s.ID
-		st.rowSrc, st.rowCell, st.rowAt = s.ID, a.playerPage.active, time.Now()
-		a.selectSourceCell(s.ID)
-		a.invalidate()
-	}
-	if el.RightClicked() {
-		st.selected = s.ID
-		st.menuFor = s.ID
-		st.menuOpen = true
-		a.invalidate()
-	}
+	rowPointer(el,
+		func() {
+			// One click selects the row and the window showing it; the window it
+			// starts from is remembered for the double click that may follow. The list
+			// never scrolls itself here: the row is already under the pointer.
+			st.selected = s.ID
+			st.rowSrc, st.rowCell, st.rowAt = s.ID, a.playerPage.active, time.Now()
+			a.selectSourceCell(s.ID)
+			a.invalidate()
+		},
+		func() { a.playSourceInCell(s.ID, -1) },
+		func() {
+			st.selected = s.ID
+			st.menuFor = s.ID
+			st.menuOpen = true
+			a.invalidate()
+		})
 	if st.menuOpen && st.menuFor == s.ID {
 		a.sourceMenuAt(el, s)
 	}
@@ -287,7 +309,7 @@ func (a *App) closeMenu() {
 func (a *App) sourceMenuAt(anchor ui.Element, s data.MediaSource) {
 	st := &a.lib
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep st.menuOpen in a *ui.Signal and pass it
-	ui.PopoverBase(anchor, &st.menuOpen, popoverSurface(190, func() {
+	ui.PopoverBase(anchor, a.boolSig(&st.menuOpen), popoverSurface(190, func() {
 		a.popoverItem(T("library.playToCurrent"), false, func() {
 			a.closeMenu()
 			a.playSourceInCell(s.ID, a.playerPage.active)
@@ -327,7 +349,7 @@ func (a *App) sourceMenuAt(anchor ui.Element, s data.MediaSource) {
 func (a *App) groupMenuAt(anchor ui.Element, g data.MediaGroup) {
 	st := &a.lib
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep st.menuOpen in a *ui.Signal and pass it
-	ui.PopoverBase(anchor, &st.menuOpen, popoverSurface(190, func() {
+	ui.PopoverBase(anchor, a.boolSig(&st.menuOpen), popoverSurface(190, func() {
 		a.popoverItem(T("common.rename"), false, func() {
 			a.closeMenu()
 			a.openGroupEditor(g.ID, g.Name, false)
@@ -367,24 +389,15 @@ func (a *App) libraryActions() {
 // the tooltip and for screen readers.
 func (a *App) taIcon(name, label, tip string, danger, disabled bool, fn func()) {
 	ink := style.Palette.TextMuted
-	e := ui.ButtonBase().Style(style.Grow(1), style.Height(23), style.Align(style.Center), style.Justify(style.Center), style.Radius(2), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).
-		Label(label).Tooltip(tip)
+	attrs := []style.Attr{style.Grow(1), style.Height(23), style.Align(style.Center), style.Justify(style.Center), style.Radius(2), style.BorderWidth(1), style.BorderColor(style.Palette.Border)}
 	if disabled {
-		// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-		e = e.Disabled(true).Style(ui.LiveOpacity(0.4))
+		attrs = append(attrs, style.Opacity(0.4))
 	} else {
-		// TODO(mygo 1.0): .Cursor is an attribute now: put s.Cursor(…) in the element's Style, given a signal or a function of the state
-		e = e.Cursor(style.CursorPointer).OnClick(fn)
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		if e.Hovered() {
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			e = e.Background(style.Palette.SurfaceHover)
-			if danger {
-				ink = colors().danger
-			} else {
-				ink = style.Palette.Accent
-			}
-		}
+		attrs = append(attrs, style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.SurfaceHover)))
+	}
+	e := ui.ButtonBase().Style(attrs...).Label(label).Tooltip(tip).Disabled(disabled)
+	if !disabled {
+		e = e.OnClick(fn)
 	}
 	e.Children(func() { icon(name, 12, ink) })
 }

@@ -41,35 +41,21 @@ func (a *App) gridFullScreenView() {
 func (a *App) bareView() {
 	c := ui.Current()
 	// TODO(mygo 1.0): .Background(a.stageFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(a.stageFill()))
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(a.stageFill())).
+		OnPointerMove(func(x, y float32) { a.wallPointerMoved(x, y) }).
+		OnHover(func(in bool) { a.wallPointerHover(in) })
 	root.Children(func() {
-		rb := root.Bounds()
-		// TODO(mygo 1.0): PointerPosition is gone: .OnPointerMove(func(x, y float32) { … }), or X and Y of .OnPointer's ui.PointerEvent
-		x, y, over := root.PointerPosition()
+		sz := c.Size().Peek()
 		now := c.Now()
-		if over {
-			if !a.wallPointerOn || x != a.wallPointerX || y != a.wallPointerY {
-				a.wallPointerAt = now
-			}
-			a.wallPointerOn = true
-			a.wallPointerX, a.wallPointerY = x, y
-		} else {
-			a.wallPointerOn = false
-		}
+		over := a.wallPointerOn
 		moved := over && now.Sub(a.wallPointerAt) < wallIdle
 		if moved {
-			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-			c.After(wallIdle - now.Sub(a.wallPointerAt))
+			a.wakeAfter(wallIdle - now.Sub(a.wallPointerAt))
 		}
 		entry := !a.bareChromeAt.IsZero() && now.Sub(a.bareChromeAt) < wallIdle
 		if entry {
-			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-			c.After(wallIdle - now.Sub(a.bareChromeAt))
+			a.wakeAfter(wallIdle - now.Sub(a.bareChromeAt))
 		}
-		// The bands only wake the layers; they pass the pointer through so a
-		// dense wall keeps its cells clickable under them.
-		top := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(26)).PassThrough(true)
-		bottom := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(80)).PassThrough(true)
 		target := a.transportTarget()
 		paused := false
 		if target >= 0 {
@@ -77,35 +63,32 @@ func (a *App) bareView() {
 				paused = true
 			}
 		}
-		near := entry || moved || (over && (y < 26 || y > rb.H-80)) ||
+		near := entry || moved || (over && (a.wallPointerY < 26 || a.wallPointerY > sz.Height-80)) ||
 			a.transportKeyHold()
 		alpha := a.chromeOpacity(near, paused)
 		// The picked window's outline rides this same opacity, so entering
 		// 播放模式 names the selected picture along with the row and the bar.
 		a.chromeAlpha = alpha
 		a.playerGrid()
+		// The bands sit over the picture, so they are made after the grid: a
+		// later sibling paints and takes the pointer on top of an earlier one.
+		// They pass the pointer through so a dense wall keeps its cells
+		// clickable under them.
+		top := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(26)).PassThrough(true)
+		bottom := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(80)).PassThrough(true)
 		top.Children(func() {
 			if alpha <= 0.01 {
 				return
 			}
 
-			// TODO(mygo 1.0): c.TitleBar() returns a ui.Reader[ui.TitleBar] in 1.0: read it with Get in a binding to follow it
-			bar := c.TitleBar()
-			// TODO(mygo 1.0): .Padding(bar.Right + 8) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Opacity(alpha) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(a.titleFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			bar := c.TitleBar().Peek()
 			ui.Row().Style(s.Height(26), s.Width(s.Fill), s.Align(s.Center), s.Padding(0, bar.Right+8, 0, bar.Left+10), s.Opacity(alpha), s.Background(a.titleFill())).DragWindow().Children(func() {
 				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 					ui.Icon(mark).Style(s.Width(10.5), s.Height(15.5), s.TextColor(s.Palette.Text), s.Opacity(0.9))
 					ui.Text("CundiPlayer").Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(s.Palette.Text))
 					// The way back to the wall rides right beside the name, where
 					// a player puts it.
-					back := ui.ButtonBase().Style(s.Width(20), s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).Label(T("common.back"))
-					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-					if back.Hovered() {
-						// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-						back = back.Background(s.Palette.SurfaceHover)
-					}
+					back := ui.ButtonBase().Style(s.Width(20), s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).Label(T("common.back"))
 					back = back.OnClick(a.toggleBareMode).Children(func() {
 						icon("return", 14, s.Palette.TextMuted)
 					})
@@ -156,8 +139,7 @@ func (a *App) bareView() {
 				if alpha <= 0.01 {
 					return
 				}
-				// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-				w, _ := c.Size()
+				w := c.Size().Peek().Width
 				// A dense wall docks the transport along the foot instead of
 				// floating it over the pictures. It keeps the same wink: the
 				// bar rides in with the title row and fades on the same timer.
@@ -203,12 +185,10 @@ func (a *App) chromeOpacityAfter(near, hold bool, linger time.Duration) float32 
 	if a.transportShown && now.Before(a.transportHideAt) {
 		// The fade must start on time even when nothing else is drawing — a
 		// still picture would otherwise leave the layer up forever.
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(a.transportHideAt.Sub(now))
+		a.wakeAfter(a.transportHideAt.Sub(now))
 	}
 	if a.transportFade.step(now, target) {
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(16 * time.Millisecond)
+		a.wakeAfter(16 * time.Millisecond)
 	}
 	return a.transportFade.alpha
 }
@@ -238,8 +218,7 @@ func (a *App) transportKeyHold() bool {
 		return false
 	}
 	// Wake once more when the period is up, so the bar fades with no other frame.
-	// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-	c.After(left)
+	a.wakeAfter(left)
 	return true
 }
 
@@ -295,14 +274,7 @@ func (a *App) overlayButton(name, tip string, fn func()) {
 	// TODO(mygo 1.0): .Border(s.Palette.Text.Alpha(0.18)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	// TODO(mygo 1.0): .Background(bg.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	btn := ui.ButtonBase().Style(s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center), s.Radius(999), s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(s.Palette.
-		Text.Alpha(0.18)), s.Background(bg.Alpha(0.55))).Tooltip(tip)
-
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if btn.Hovered() {
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		btn = btn.Background(bg.Alpha(0.82)).Border(1, s.Palette.Text.Alpha(0.32))
-	}
+		Text.Alpha(0.18)), s.Background(bg.Alpha(0.55)), s.Hover(s.Background(bg.Alpha(0.82)), s.BorderColor(s.Palette.Text.Alpha(0.32)))).Tooltip(tip)
 	btn.OnClick(fn).Children(func() { icon(name, 15, colors().stageInk) })
 }
 
@@ -368,13 +340,14 @@ func (a *App) focusPlayerView() {
 	}
 	// TODO(mygo 1.0): .Background(a.stageFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(a.stageFill())).Children(func() {
-		stage := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
-		// TODO(mygo 1.0): DoubleClicked() is gone: use .OnPointer and the event's click count
-		if stage.DoubleClicked() && (cell.state == cellEmpty || cell.state == cellError) &&
-			strings.TrimSpace(cell.addr) != "" {
-			a.playPlayerCell(i)
-			a.invalidate()
-		}
+		stage := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerRelease && ev.Button == 0 && ev.Clicks >= 2 &&
+				(cell.state == cellEmpty || cell.state == cellError) &&
+				strings.TrimSpace(cell.addr) != "" {
+				a.playPlayerCell(i)
+				a.invalidate()
+			}
+		})
 		sk := a.inkSet(cell)
 		stage.Children(func() {
 			a.playerCellStage(i)
@@ -421,11 +394,12 @@ func (a *App) focusPlayerView() {
 		// They fade together, and the only state that holds them up is a paused
 		// file, whose controls are the only way to press play again — a live
 		// picture, an idle slot or an error lets the chrome go like a player's.
-		top := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(48))
-		bottom := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(120))
+		top := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(48)).
+			OnHover(func(in bool) { a.focusTopHover = in; a.invalidateSoon() })
+		bottom := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(120)).
+			OnHover(func(in bool) { a.focusBottomHover = in; a.invalidateSoon() })
 		hold := cell.local && cell.paused
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		alpha := a.chromeOpacity(top.Hovered() || bottom.Hovered(), hold || a.transportKeyHold())
+		alpha := a.chromeOpacity(a.focusTopHover || a.focusBottomHover, hold || a.transportKeyHold())
 		a.chromeAlpha = alpha
 		top.Children(func() {
 			if alpha <= 0.01 {
@@ -465,8 +439,7 @@ func (a *App) focusPlayerView() {
 			if alpha <= 0.01 {
 				return
 			}
-			// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-			w, _ := c.Size()
+			w := c.Size().Peek().Width
 			a.floatingTransport(i, alpha, w)
 		})
 	})
@@ -543,43 +516,43 @@ func (a *App) playerShortcuts() {
 	// while a field has the text focus.
 	c := ui.Current()
 	// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
-	c.OnShortcut(ui.Ctrl, ui.KeyI, func() { a.openImport(-1) })
-	c.OnShortcut(ui.Ctrl, ui.KeyO, a.openLocalFiles)
-	c.OnShortcut(ui.Ctrl, ui.KeyL, func() { a.openStreamInfo(-1) })
+	ui.Shortcut(ui.Ctrl, ui.KeyI, func() { a.openImport(-1) })
+	ui.Shortcut(ui.Ctrl, ui.KeyO, a.openLocalFiles)
+	ui.Shortcut(ui.Ctrl, ui.KeyL, func() { a.openStreamInfo(-1) })
 	// Ctrl+Shift+P is the player's own mode switch: the wall edge to edge.
-	c.OnShortcut(ui.Ctrl|ui.Shift, ui.KeyP, a.toggleBareMode)
-	c.OnShortcut(0, ui.KeyF1, func() { a.helpOpen = true; a.invalidate() })
+	ui.Shortcut(ui.Ctrl|ui.Shift, ui.KeyP, a.toggleBareMode)
+	ui.Shortcut(0, ui.KeyF1, func() { a.helpOpen = true; a.invalidate() })
 	if c.FocusTakesText() {
-		c.OnShortcut(0, ui.KeyEscape, a.escapeAction)
+		ui.Shortcut(0, ui.KeyEscape, a.escapeAction)
 		return
 	}
 	if a.focusCell >= 0 {
 		i := a.focusCell
 		// The arrow keys scrub the file that fills the focus layer, as they do
 		// on the wall; there is no selection to move here.
-		c.OnShortcut(0, ui.KeyLeft, func() {
+		ui.Shortcut(0, ui.KeyLeft, func() {
 			a.revealTransport()
 			a.seekLocalBy(i, -a.seekStep())
 		})
-		c.OnShortcut(0, ui.KeyRight, func() {
+		ui.Shortcut(0, ui.KeyRight, func() {
 			a.revealTransport()
 			a.seekLocalBy(i, a.seekStep())
 		})
 		// Up and Down are the level keys here: the focus layer always has one
 		// picture and no selection to move.
-		c.OnShortcut(0, ui.KeyUp, func() { a.stepVolume(volumeKeyStep) })
-		c.OnShortcut(0, ui.KeyDown, func() { a.stepVolume(-volumeKeyStep) })
-		c.OnShortcut(0, ui.KeyEscape, a.exitFocus)
-		c.OnShortcut(0, ui.KeyEnter, a.exitFocus)
+		ui.Shortcut(0, ui.KeyUp, func() { a.stepVolume(volumeKeyStep) })
+		ui.Shortcut(0, ui.KeyDown, func() { a.stepVolume(-volumeKeyStep) })
+		ui.Shortcut(0, ui.KeyEscape, a.exitFocus)
+		ui.Shortcut(0, ui.KeyEnter, a.exitFocus)
 		return
 	}
 	digits := []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8}
 	for idx, key := range digits {
 		split := playerSplits[idx]
-		c.OnShortcut(0, key, func() { a.setPlayerSplit(split) })
+		ui.Shortcut(0, key, func() { a.setPlayerSplit(split) })
 	}
-	c.OnShortcut(0, ui.KeyEnter, func() { a.toggleFocusCell(a.playerPage.active) })
-	c.OnShortcut(0, ui.KeyF, func() {
+	ui.Shortcut(0, ui.KeyEnter, func() { a.toggleFocusCell(a.playerPage.active) })
+	ui.Shortcut(0, ui.KeyF, func() {
 		// In 播放模式 F is the player window's own full screen; on the wall it
 		// still fills the screen with all the splits.
 		if a.bareMode {
@@ -588,15 +561,15 @@ func (a *App) playerShortcuts() {
 		}
 		a.toggleGridFullScreen()
 	})
-	c.OnShortcut(0, ui.KeyEscape, a.escapeAction)
-	c.OnShortcut(0, ui.KeyM, a.muteCurrentCell)
-	c.OnShortcut(0, ui.KeyS, func() {
+	ui.Shortcut(0, ui.KeyEscape, a.escapeAction)
+	ui.Shortcut(0, ui.KeyM, a.muteCurrentCell)
+	ui.Shortcut(0, ui.KeyS, func() {
 		a.stopPlayerCell(a.playerPage.active)
 		a.refreshMenu()
 		a.invalidate()
 	})
-	c.OnShortcut(0, ui.KeyA, a.togglePlayerAudio)
-	c.OnShortcut(0, ui.KeyLeft, func() {
+	ui.Shortcut(0, ui.KeyA, a.togglePlayerAudio)
+	ui.Shortcut(0, ui.KeyLeft, func() {
 		// The arrows are also a way to ask for the controls: the transport comes
 		// up for a moment, then fades like it does after the pointer leaves.
 		a.revealTransport()
@@ -606,13 +579,13 @@ func (a *App) playerShortcuts() {
 			a.movePlayerSelection(-1, 0)
 		}
 	})
-	c.OnShortcut(0, ui.KeyRight, func() {
+	ui.Shortcut(0, ui.KeyRight, func() {
 		a.revealTransport()
 		if !a.seekLocalBy(a.localTransportCell(), a.seekStep()) {
 			a.movePlayerSelection(1, 0)
 		}
 	})
-	c.OnShortcut(0, ui.KeyUp, func() {
+	ui.Shortcut(0, ui.KeyUp, func() {
 		// While the wall is sounding, Up and Down move its level, as a player's
 		// volume keys do; a silent wall keeps them for the grid selection. The
 		// level chip is the feedback while they do, so the transport stays down:
@@ -624,7 +597,7 @@ func (a *App) playerShortcuts() {
 		a.revealTransport()
 		a.movePlayerSelection(0, -1)
 	})
-	c.OnShortcut(0, ui.KeyDown, func() {
+	ui.Shortcut(0, ui.KeyDown, func() {
 		if a.volumeKeysActive() {
 			a.stepVolume(-volumeKeyStep)
 			return

@@ -120,9 +120,7 @@ func (a *App) tickTreeAnim() {
 		a.savePrefs()
 		return
 	}
-	// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-	c.After(16 * time.Millisecond)
-	a.invalidate()
+	c.After(16*time.Millisecond, func() { a.invalidate() })
 }
 
 // panelGripWidth is the resize grip between the play list and the wall.

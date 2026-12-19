@@ -312,7 +312,7 @@ func TestLibraryRowPointerAndFullAddressTip(t *testing.T) {
 	if !ok {
 		t.Fatalf("source row not found: %v", tt.Texts())
 	}
-	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.MoveTo(pt(row.X+row.W/2, row.Y+row.H/2))
 	tt.Frame()
 	if c := tt.Cursor(); c != style.CursorPointer {
 		t.Fatalf("cursor over the row = %v, want the hand", c)
@@ -637,7 +637,7 @@ func TestRowClickKeepsTreeStill(t *testing.T) {
 	l.lib.open = map[string]bool{data.GroupAllID: true, data.GroupRecentID: true}
 	tt := ui.NewTester(l.View, 1000, 640)
 	tt.Frame()
-	tt.Wheel(830, 300, 0, -300)
+	tt.Wheel(pt(830,  300),  0,  -300, false, 0)
 	tt.Frame()
 
 	visible := func() []string {
@@ -1042,7 +1042,7 @@ func TestManageCopyAndMoveSource(t *testing.T) {
 	if face.W == 0 {
 		t.Fatalf("the group drop-down is missing\ntexts: %v", mt.Texts())
 	}
-	mt.ClickAt(face.X+face.W/2, face.Y+face.H/2)
+	mt.ClickAt(pt(face.X+face.W/2, face.Y+face.H/2))
 	mt.Frame()
 	shot(t, mt, "manage-transfer-open")
 	// The open list repeats the chosen group as a menu row below the trigger;
@@ -1056,7 +1056,7 @@ func TestManageCopyAndMoveSource(t *testing.T) {
 	if option.W == 0 {
 		t.Fatalf("the drop-down listed no rows\ntexts: %v", mt.Texts())
 	}
-	mt.ClickAt(option.X+option.W/2, option.Y+option.H/2)
+	mt.ClickAt(pt(option.X+option.W/2, option.Y+option.H/2))
 	mt.Frame()
 	if l.lib.manageTransferGroup != to.ID {
 		t.Fatalf("picking a row changed the target to %q", l.lib.manageTransferGroup)

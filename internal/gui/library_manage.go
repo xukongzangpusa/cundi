@@ -64,8 +64,7 @@ func (a *App) flushManageSearch() {
 		return
 	}
 	if d := time.Until(st.manageSearchAt); d > 0 {
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(d)
+		c.After(d, func() { a.invalidate() })
 		return
 	}
 	st.manageSearchAt = time.Time{}
@@ -151,7 +150,7 @@ func (a *App) manageGroupsPane() {
 		ui.Box().Style(style.Height(6))
 		ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(2), style.Background(style.Palette.
 			Background), style.Overflow(style.Clip)).Children(func() {
-			ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			a.scrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 				ui.Column().Style(style.Padding(2, 0)).Children(func() {
 					a.manageAllRow()
 					for _, g := range a.customGroups() {
@@ -166,23 +165,15 @@ func (a *App) manageGroupsPane() {
 // gmIcon is the small hairline icon button of the manage dialog's group head.
 func (a *App) gmIcon(name, tip string, danger, disabled bool, fn func()) {
 	ink := style.Palette.TextMuted
-	e := ui.ButtonBase().Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center), style.Radius(2), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Tooltip(tip)
+	attrs := []style.Attr{style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center), style.Radius(2), style.BorderWidth(1), style.BorderColor(style.Palette.Border)}
 	if disabled {
-		// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-		e = e.Disabled(true).Style(ui.LiveOpacity(0.35))
+		attrs = append(attrs, style.Opacity(0.35))
 	} else {
-		// TODO(mygo 1.0): .Cursor is an attribute now: put s.Cursor(…) in the element's Style, given a signal or a function of the state
-		e = e.Cursor(style.CursorPointer).OnClick(fn)
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		if e.Hovered() {
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			e = e.Background(style.Palette.SurfaceHover)
-			if danger {
-				ink = colors().danger
-			} else {
-				ink = style.Palette.Accent
-			}
-		}
+		attrs = append(attrs, style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.SurfaceHover)))
+	}
+	e := ui.ButtonBase().Style(attrs...).Tooltip(tip).Disabled(disabled)
+	if !disabled {
+		e = e.OnClick(fn)
 	}
 	e.Children(func() { icon(name, 12, ink) })
 }
@@ -193,15 +184,14 @@ func (a *App) manageAllRow() {
 	p := colors()
 	selected := st.manageGroup == ""
 	ink := style.Palette.TextMuted
-	row := ui.Row().Style(style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer))
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+	attrs := []style.Attr{style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer)}
 	if selected {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		row, ink = row.Background(p.wash), style.Palette.Text
-	} else if row.Hovered() {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		row = row.Background(style.Palette.SurfaceHover)
+		attrs = append(attrs, style.Background(p.wash))
+		ink = style.Palette.Text
+	} else {
+		attrs = append(attrs, style.Hover(style.Background(style.Palette.SurfaceHover)))
 	}
+	row := ui.Row().Style(attrs...)
 	row.OnClick(func() {
 		st.manageGroup = ""
 		st.managePage = 0
@@ -220,8 +210,7 @@ func (a *App) manageGroupRow(g data.MediaGroup) {
 	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if st.manageRenaming == g.ID {
 		ui.Row().Style(style.Width(style.Fill), style.Height(23), style.Padding(0, 2), style.Gap(2), style.Align(style.Center)).Children(func() {
-			// TODO(mygo 1.0): ui.TextInputBase takes a signal in 1.0, not a pointer: keep st.manageRename in a *ui.Signal and pass it
-			ui.TextInputBase(&st.manageRename).
+			a.textInput(&st.manageRename).
 				OnSubmit(func() { a.renameManagedGroup(g.ID) }).Style(style.Width(style.Fill), style.FontSize(12))
 
 			actionIcon("check", T("manage.saveName"), actPlain, false, func() { a.renameManagedGroup(g.ID) })
@@ -234,15 +223,14 @@ func (a *App) manageGroupRow(g data.MediaGroup) {
 	}
 	selected := st.manageGroup == g.ID
 	ink := style.Palette.TextMuted
-	row := ui.Row().Style(style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer))
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+	attrs := []style.Attr{style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer)}
 	if selected {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		row, ink = row.Background(p.wash), style.Palette.Text
-	} else if row.Hovered() {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		row = row.Background(style.Palette.SurfaceHover)
+		attrs = append(attrs, style.Background(p.wash))
+		ink = style.Palette.Text
+	} else {
+		attrs = append(attrs, style.Hover(style.Background(style.Palette.SurfaceHover)))
 	}
+	row := ui.Row().Style(attrs...)
 	row.OnClick(func() {
 		st.manageGroup = g.ID
 		st.managePage = 0
@@ -274,13 +262,13 @@ func (a *App) manageSourcesPane() {
 	ui.Column().Style(style.Height(style.Fill), style.MinWidth(0)).Children(func() {
 		ui.Row().Style(style.Height(26), style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
 			ui.Text(head).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
-			searchInput(&st.manageKeyword, T("library.search"), a.noteManageSearch)
+			a.searchInput(&st.manageKeyword, T("library.search"), a.noteManageSearch)
 			ui.Button(T("manage.addSource")).Style(style.Height(24), style.Padding(0, 10), style.Radius(2), style.FontSize(12), style.Cursor(style.CursorPointer)).OnClick(func() { a.openSourceEditorInManage("") })
 		})
 		ui.Box().Style(style.Height(6))
 		ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(2), style.Background(style.Palette.
 			Background), style.Overflow(style.Clip)).Children(func() {
-			ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			a.scrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 				ui.Column().Style(style.Padding(2, 2)).Children(func() {
 					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if len(st.manageRows) == 0 {
@@ -316,19 +304,14 @@ func (a *App) manageSourcesPane() {
 func (a *App) manageSourceRow(s data.MediaSource) {
 	st := &a.lib
 
-	row := ui.Row().Style(style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(8), style.Align(style.Center))
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if row.Hovered() {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		row = row.Background(style.Palette.SurfaceHover)
-	}
+	row := ui.Row().Style(style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(8), style.Align(style.Center), style.Hover(style.Background(style.Palette.SurfaceHover)))
 	row.Children(func() {
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if st.manageGroup != "" {
 			checked := st.manageMember[s.ID]
-			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep checked in a *ui.Signal and pass it
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			if ui.Checkbox(&checked, "").Style(style.Cursor(style.CursorPointer)).Changed() {
+			sig := a.keyedBool("member:"+st.manageGroup+":"+s.ID, checked)
+			ui.Checkbox(sig, "").Style(style.Cursor(style.CursorPointer)).OnChange(func() {
+				checked := sig.Peek()
 				ctx := context.Background()
 				if checked {
 					if err := a.lib.lib.AppendToGroup(ctx, st.manageGroup, s.ID); err != nil {
@@ -342,7 +325,7 @@ func (a *App) manageSourceRow(s data.MediaSource) {
 					a.releaseSourceFromWall(s.ID, st.manageGroup)
 				}
 				a.afterLibraryChange()
-			}
+			})
 		}
 		ui.Text(s.Name).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.MaxWidth(style.Percent(
 			34)), style.SingleLine(true), style.Ellipsis("…"))
@@ -441,7 +424,7 @@ func (a *App) manageTransferView() {
 		}
 	}
 	closeFn := a.closeManageTransfer
-	dialogCard(closeFn, 360, func() {
+	a.dialogCard(closeFn, 360, func() {
 		ui.Column().Style(style.Width(style.Fill)).Children(func() {
 			dialogHeader(title, src.Name, 360, closeFn)
 			ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16), style.Gap(6)).Children(func() {
@@ -449,15 +432,14 @@ func (a *App) manageTransferView() {
 				if len(targets) == 0 {
 					ui.Text(T("manage.noOtherGroups")).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted))
 				} else {
-					// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-					if compactSelect(&selected, names, 260).Changed() {
+					a.compactSelect(&selected, names, 260, func() {
 						for i, name := range names {
 							if name == selected {
 								st.manageTransferGroup = targets[i].ID
 								break
 							}
 						}
-					}
+					})
 				}
 			})
 			dialogFooter(func() {
@@ -515,18 +497,8 @@ func (a *App) transferInManage(sourceID, target string) {
 // gmMini is the manage dialog's row action: a 19px hairline label.
 func (a *App) gmMini(label string, danger bool, fn func()) ui.Element {
 	ink := style.Palette.TextMuted
-	e := ui.ButtonBase().Style(style.Height(19), style.Padding(0, 6), style.Align(style.Center), style.Justify(style.Center), style.Radius(2), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Cursor(style.CursorPointer)).Label(label)
+	e := ui.ButtonBase().Style(style.Height(19), style.Padding(0, 6), style.Align(style.Center), style.Justify(style.Center), style.Radius(2), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.SurfaceHover))).Label(label)
 	e = e.OnClick(fn)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if e.Hovered() {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		e = e.Background(style.Palette.SurfaceHover)
-		if danger {
-			ink = colors().danger
-		} else {
-			ink = style.Palette.Accent
-		}
-	}
 	e.Children(func() { ui.Text(label).Style(style.FontSize(10.5), style.TextColor(ink)) })
 	return e
 }
