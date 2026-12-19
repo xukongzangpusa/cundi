@@ -31,10 +31,11 @@ import (
 type Kind string
 
 const (
-	KindUnknown Kind = ""
-	KindPCAP    Kind = "pcap"
-	KindPCAPNG  Kind = "pcapng"
-	KindRTPDump Kind = "rtpdump"
+	KindUnknown   Kind = ""
+	KindPCAP      Kind = "pcap"
+	KindPCAPNG    Kind = "pcapng"
+	KindRTPDump   Kind = "rtpdump"
+	KindSugarDump Kind = "sugardump"
 )
 
 // Level is how a problem affects playback.
@@ -73,6 +74,25 @@ const (
 	CodeTCPGap          = "capture.tcpGap"
 	CodeTCPResync       = "capture.tcpResync"
 	CodeNoVideo         = "capture.noVideo"
+
+	// Deeper stream-analysis findings (RTP / PS / elementary-stream layers).
+	CodeNoKeyframe    = "capture.noKeyframe"
+	CodeNoParamSets   = "capture.noParamSets"
+	CodeStreamBigGOP  = "capture.bigGop"
+	CodeRTPTSBackward = "capture.rtpTsBack"
+	CodeRTPTSJump     = "capture.rtpTsJump"
+	CodePSDTSBackward = "capture.psDtsBack"
+	CodePSDTSJump     = "capture.psDtsJump"
+	CodePSNoPTS       = "capture.psNoPts"
+
+	// Signalling and stream-parameter findings.
+	CodeSIPNoMedia      = "capture.sipNoMedia"
+	CodeSDPSSRCMismatch = "capture.sdpSsrcMismatch"
+	CodeFPSMismatch     = "capture.fpsMismatch"
+	CodeSPSParse        = "capture.spsParse"
+	CodeWallGap         = "capture.wallGap"
+	CodeRateSlow        = "capture.rateSlow"
+	CodeRateFast        = "capture.rateFast"
 )
 
 // StreamInfo is one RTP stream (one SSRC) the capture carries.
@@ -81,6 +101,10 @@ type StreamInfo struct {
 	Packets     int
 	Bytes       int64
 	PayloadType uint8
+	// SrcPort and DstPort are the UDP ports of the stream's first packet, so
+	// the event panel can show what was captured beside what SDP negotiated.
+	SrcPort int
+	DstPort int
 	// Primary is a PS stream that is actually played.
 	Primary bool
 }
@@ -101,6 +125,11 @@ type Info struct {
 	Duration   time.Duration
 	TrimBytes  int64
 	Problems   []Problem
+	// Analysis is the three-layer RTP / MPEG-PS / elementary-stream breakdown of
+	// the primary playable stream. Nil when no stream was playable.
+	Analysis *StreamAnalysis
+	// SIPEvents are the SIP messages found in the capture, in capture order.
+	SIPEvents []SIPEvent
 	// Playable reports whether at least one PS stream was found.
 	Playable bool
 }
@@ -148,6 +177,26 @@ func IsCaptureFile(path string) bool {
 	return false
 }
 
+// SniffFile reports whether the file at path is a capture this package can open,
+// reading only its head. The extension gets a file in the door; content is what
+// decides, so a renamed or extensionless capture - a Sugar dump written without
+// an extension, say - still opens and plays instead of being handed to FFmpeg as
+// a raw container it cannot demux.
+func SniffFile(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 32)
+	n, _ := io.ReadFull(f, head)
+	if n < 12 {
+		return false
+	}
+	_, err = sniff(head[:n])
+	return err == nil
+}
+
 // KindOf names the format an extension promises. The content still decides:
 // Open sniffs the bytes.
 func KindOf(path string) Kind {
@@ -174,6 +223,8 @@ func sniff(data []byte) (Kind, error) {
 		return KindPCAPNG, nil
 	case bytes.HasPrefix(data, []byte("#!rtpplay")):
 		return KindRTPDump, nil
+	case isSugarDump(data):
+		return KindSugarDump, nil
 	}
 	return KindUnknown, ErrNotCapture
 }
@@ -305,6 +356,8 @@ func open(path string) (*Stream, *Info, error) {
 		records, err = parsePCAPNG(data, info)
 	case KindRTPDump:
 		records, err = parseRTPDump(data, info)
+	case KindSugarDump:
+		records, err = parseSugarDump(data, info)
 	}
 	if err != nil {
 		return nil, info, err
@@ -314,6 +367,7 @@ func open(path string) (*Stream, *Info, error) {
 	frames := extractFrames(records, info, &info.Problems)
 	info.RTPPackets = len(frames)
 	if info.RTPPackets == 0 {
+		correlateSDP(info, &info.Problems)
 		info.Problems = append(info.Problems, Problem{
 			Level: LevelError, Code: CodeNoRTP,
 			Args: []any{info.Packets, info.UDPPackets, info.TCPPackets},
@@ -326,6 +380,7 @@ func open(path string) (*Stream, *Info, error) {
 		return nil, info, &Error{Info: info, Why: "抓包里的 RTP 载荷不是可播放的 GB28181 PS 流"}
 	}
 	info.Playable = true
+	correlateSDP(info, &info.Problems)
 
 	sort.SliceStable(playFrames, func(i, j int) bool { return playFrames[i].order < playFrames[j].order })
 	out := make([]frame, 0, len(playFrames))

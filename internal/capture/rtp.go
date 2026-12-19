@@ -8,6 +8,7 @@ package capture
 import (
 	"bytes"
 	"encoding/binary"
+	"net"
 	"time"
 )
 
@@ -18,8 +19,13 @@ type rtpPacket struct {
 	seq     uint16
 	ts      uint32
 	pt      uint8
+	mark    bool
 	payload []byte
 	order   int
+	wall    int64 // capture wall time in microseconds, 0 when unknown
+	hasWall bool
+	srcPort int
+	dstPort int
 }
 
 // parseRTP reads an RTP packet, refusing RTCP (payload types 72-76, which share
@@ -55,6 +61,7 @@ func parseRTP(b []byte) (rtpPacket, bool) {
 		seq:     binary.BigEndian.Uint16(b[2:4]),
 		ts:      binary.BigEndian.Uint32(b[4:8]),
 		pt:      pt,
+		mark:    b[1]&0x80 != 0,
 		payload: b[header:end],
 	}, true
 }
@@ -68,10 +75,21 @@ func extractFrames(records []record, info *Info, probs *[]Problem) []rtpPacket {
 	var flowKeys []string
 	unsupportedLinks := make(map[int]int)
 
+	// SIP events are stamped relative to the capture's first timed packet.
+	var baseWall int64
+	hasBase := false
+	for _, rec := range records {
+		if rec.hasWall {
+			baseWall, hasBase = rec.wall, true
+			break
+		}
+	}
+
 	for i, rec := range records {
 		if rec.rawRTP {
 			if pk, ok := parseRTP(rec.frame); ok {
 				pk.order = i
+				pk.wall, pk.hasWall = rec.wall, rec.hasWall
 				frames = append(frames, pk)
 			}
 			continue
@@ -90,13 +108,28 @@ func extractFrames(records []record, info *Info, probs *[]Problem) []rtpPacket {
 		switch p.proto {
 		case 17: // UDP
 			info.UDPPackets++
-			_, _, payload, ok := udpPayload(p.payload)
+			sport, dport, payload, ok := udpPayload(p.payload)
 			if !ok {
 				continue
 			}
 			if pk, ok := parseRTP(payload); ok {
 				pk.order = i
+				pk.wall, pk.hasWall = rec.wall, rec.hasWall
+				pk.srcPort, pk.dstPort = sport, dport
 				frames = append(frames, pk)
+				continue
+			}
+			if isSIP(payload) {
+				timeMS := int64(0)
+				hasTime := hasBase && rec.hasWall
+				if hasTime {
+					timeMS = (rec.wall - baseWall) / 1000
+				}
+				if ev := parseSIP(payload, timeMS, net.IP(p.src).String(), net.IP(p.dst).String(), sport, dport); ev != nil {
+					ev.Index = len(info.SIPEvents)
+					ev.HasTime = hasTime
+					info.SIPEvents = append(info.SIPEvents, *ev)
+				}
 			}
 		case 6: // TCP
 			info.TCPPackets++
@@ -148,9 +181,12 @@ type playFrame struct {
 	ssrc    uint32
 	seq     uint16
 	ts      uint32
+	mark    bool
 	payload []byte
 	skip    int
 	order   int
+	wall    int64
+	hasWall bool
 }
 
 // buildStream groups the RTP packets by SSRC, keeps the PS ones, trims each to
@@ -185,7 +221,10 @@ func buildStream(frames []rtpPacket, info *Info, probs *[]Problem) ([]playFrame,
 	var playGroups []int
 	for gi := range groups {
 		g := &groups[gi]
-		st := StreamInfo{SSRC: g.ssrc, Packets: len(g.frames), PayloadType: g.frames[0].pt}
+		st := StreamInfo{
+			SSRC: g.ssrc, Packets: len(g.frames), PayloadType: g.frames[0].pt,
+			SrcPort: g.frames[0].srcPort, DstPort: g.frames[0].dstPort,
+		}
 		for _, f := range g.frames {
 			st.Bytes += int64(len(f.payload))
 		}
@@ -221,9 +260,15 @@ func buildStream(frames []rtpPacket, info *Info, probs *[]Problem) ([]playFrame,
 	}
 
 	var out []playFrame
-	for _, gi := range playGroups {
-		pf, dropped := trimGroup(groups[gi].frames)
+	var primaryRaw []rtpPacket
+	var primaryPF []playFrame
+	for gi, idx := range playGroups {
+		pf, dropped := trimGroup(groups[idx].frames)
 		info.TrimBytes += dropped
+		if gi == 0 {
+			primaryRaw = groups[idx].frames
+			primaryPF = pf
+		}
 		out = append(out, pf...)
 	}
 	if len(out) == 0 {
@@ -243,6 +288,10 @@ func buildStream(frames []rtpPacket, info *Info, probs *[]Problem) ([]playFrame,
 	if !hasVideo {
 		*probs = append(*probs, Problem{Level: LevelWarn, Code: CodeNoVideo})
 	}
+	// The deeper three-layer reading of the primary stream, and the findings it
+	// surfaces beside the summary above.
+	info.Analysis = analyzeStream(primaryRaw, primaryPF, video, audio)
+	info.Analysis.findings(probs)
 	return out, true
 }
 
@@ -303,7 +352,7 @@ func trimGroup(frames []rtpPacket) ([]playFrame, int64) {
 	var tail []byte
 	for _, f := range frames {
 		if started {
-			out = append(out, playFrame{ssrc: f.ssrc, seq: f.seq, ts: f.ts, payload: f.payload, order: f.order})
+			out = append(out, playFrame{ssrc: f.ssrc, seq: f.seq, ts: f.ts, mark: f.mark, payload: f.payload, order: f.order, wall: f.wall, hasWall: f.hasWall})
 			continue
 		}
 		combined := make([]byte, 0, len(tail)+len(f.payload))
@@ -319,7 +368,7 @@ func trimGroup(frames []rtpPacket) ([]playFrame, int64) {
 			}
 			dropped += int64(skip)
 			out = append(out, playFrame{
-				ssrc: f.ssrc, seq: f.seq, ts: f.ts, payload: f.payload, skip: skip, order: f.order,
+				ssrc: f.ssrc, seq: f.seq, ts: f.ts, mark: f.mark, payload: f.payload, skip: skip, order: f.order, wall: f.wall, hasWall: f.hasWall,
 			})
 			started = true
 			tail = nil

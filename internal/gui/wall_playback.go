@@ -229,7 +229,7 @@ func (a *App) openPlayerCell(i int) {
 			path := localFilePath(raw)
 			if _, statErr := os.Stat(path); statErr != nil {
 				err = fmt.Errorf(T("err.localFileUnavailable"), statErr)
-			} else if capture.IsCaptureFile(path) {
+			} else if capture.IsCaptureFile(path) || capture.SniffFile(path) {
 				// A capture is not a container FFmpeg opens: it is a recording of
 				// the wire, so the RTP payloads are read back out here and the
 				// resulting PS stream is what the demuxer sees.

@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/xukongzangpusa/cundi/internal/capture"
 	"github.com/xukongzangpusa/cundi/internal/pull"
 )
 
@@ -95,12 +96,19 @@ func localFilePath(raw string) string {
 	return p
 }
 
-// isVideoFile reports whether an address is a local video this build can play.
+// isVideoFile reports whether an address is a local file this build can play.
 func isVideoFile(raw string) bool {
 	if strings.Contains(raw, "://") && !strings.HasPrefix(strings.ToLower(raw), "file://") {
 		return false
 	}
-	return videoExtensions[strings.ToLower(filepath.Ext(localFilePath(raw)))]
+	p := localFilePath(raw)
+	if videoExtensions[strings.ToLower(filepath.Ext(p))] {
+		return true
+	}
+	// A capture the media server wrote (e.g. the /api/ctrl/rtp_dump endpoint) may
+	// carry no known extension; let the header decide before refusing the file, so
+	// an extensionless dump still counts as a local file and opens as a capture.
+	return capture.SniffFile(p)
 }
 
 // addressLabel is the chip a source row shows: a transport, or 本地 for a file.

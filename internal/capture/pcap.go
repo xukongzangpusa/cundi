@@ -18,6 +18,10 @@ type record struct {
 	// rawRTP marks a record that already is one RTP packet (rtpdump), so it
 	// skips the link/IP/UDP layers.
 	rawRTP bool
+	// wall is the capture's own timestamp in microseconds, 0 when the format
+	// carries none (rtpdump, rtsp dump). It feeds the media-vs-wall rate check.
+	wall    int64
+	hasWall bool
 }
 
 // parsePCAP reads the classic pcap layout: a 24-byte global header followed by
@@ -27,11 +31,16 @@ func parsePCAP(data []byte, info *Info) ([]record, error) {
 		return nil, errors.New("capture: pcap 文件头不完整")
 	}
 	var order binary.ByteOrder
+	var nsec bool // the 0xa1b23c4d magic stores nanoseconds, not microseconds
 	switch {
-	case equal4(data, 0xD4, 0xC3, 0xB2, 0xA1), equal4(data, 0x4D, 0x3C, 0xB2, 0xA1):
+	case equal4(data, 0xD4, 0xC3, 0xB2, 0xA1):
 		order = binary.LittleEndian
-	case equal4(data, 0xA1, 0xB2, 0xC3, 0xD4), equal4(data, 0xA1, 0xB2, 0x3C, 0x4D):
+	case equal4(data, 0x4D, 0x3C, 0xB2, 0xA1):
+		order, nsec = binary.LittleEndian, true
+	case equal4(data, 0xA1, 0xB2, 0xC3, 0xD4):
 		order = binary.BigEndian
+	case equal4(data, 0xA1, 0xB2, 0x3C, 0x4D):
+		order, nsec = binary.BigEndian, true
 	default:
 		return nil, ErrNotCapture
 	}
@@ -63,7 +72,15 @@ func parsePCAP(data []byte, info *Info) ([]record, error) {
 			})
 			break
 		}
-		records = append(records, record{linkType: linkType, frame: data[off+16 : off+16+incl]})
+		sec := order.Uint32(data[off : off+4])
+		frac := order.Uint32(data[off+4 : off+8])
+		wall := int64(sec) * 1_000_000
+		if nsec {
+			wall += int64(frac) / 1000
+		} else {
+			wall += int64(frac)
+		}
+		records = append(records, record{linkType: linkType, frame: data[off+16 : off+16+incl], wall: wall, hasWall: true})
 		off += 16 + incl
 	}
 	return records, nil
@@ -74,7 +91,10 @@ func parsePCAP(data []byte, info *Info) ([]record, error) {
 // with several interfaces therefore still resolves each packet's link layer.
 func parsePCAPNG(data []byte, info *Info) ([]record, error) {
 	var order binary.ByteOrder = binary.LittleEndian
-	type iface struct{ linkType int }
+	type iface struct {
+		linkType int
+		tsUnits  uint64 // timestamp units per second; 0 means the 1e6 (microsecond) default
+	}
 	var ifaces []iface
 
 	var records []record
@@ -109,7 +129,9 @@ func parsePCAPNG(data []byte, info *Info) ([]record, error) {
 		switch blockType {
 		case 1: // Interface Description Block
 			if len(body) >= 2 {
-				ifaces = append(ifaces, iface{linkType: int(order.Uint16(body[0:2]))})
+				it := iface{linkType: int(order.Uint16(body[0:2]))}
+				it.tsUnits = parseTsresol(order, body)
+				ifaces = append(ifaces, it)
 			}
 		case 6: // Enhanced Packet Block
 			if len(body) < 20 {
@@ -123,11 +145,12 @@ func parsePCAPNG(data []byte, info *Info) ([]record, error) {
 				})
 				break
 			}
-			link := 0
+			link, units := 0, uint64(0)
 			if id >= 0 && id < len(ifaces) {
-				link = ifaces[id].linkType
+				link, units = ifaces[id].linkType, ifaces[id].tsUnits
 			}
-			records = append(records, record{linkType: link, frame: body[20 : 20+capLen]})
+			wall, hasWall := pcapngWall(order.Uint32(body[4:8]), order.Uint32(body[8:12]), units)
+			records = append(records, record{linkType: link, frame: body[20 : 20+capLen], wall: wall, hasWall: hasWall})
 		case 2: // obsolete Packet Block
 			if len(body) < 20 {
 				break
@@ -137,11 +160,12 @@ func parsePCAPNG(data []byte, info *Info) ([]record, error) {
 			if capLen < 0 || 20+capLen > len(body) {
 				break
 			}
-			link := 0
+			link, units := 0, uint64(0)
 			if id >= 0 && id < len(ifaces) {
-				link = ifaces[id].linkType
+				link, units = ifaces[id].linkType, ifaces[id].tsUnits
 			}
-			records = append(records, record{linkType: link, frame: body[20 : 20+capLen]})
+			wall, hasWall := pcapngWall(order.Uint32(body[4:8]), order.Uint32(body[8:12]), units)
+			records = append(records, record{linkType: link, frame: body[20 : 20+capLen], wall: wall, hasWall: hasWall})
 		case 3: // Simple Packet Block
 			if len(body) < 4 {
 				break
@@ -290,4 +314,49 @@ func decodeIP(l3 []byte) (l4Packet, bool) {
 
 func equal4(b []byte, a, c, d, e byte) bool {
 	return len(b) >= 4 && b[0] == a && b[1] == c && b[2] == d && b[3] == e
+}
+
+// parseTsresol reads an Interface Description Block's if_tsresol option (code 9),
+// which names the units of that interface's packet timestamps. It returns 0 when
+// the option is absent, meaning pcapng's default of one microsecond.
+func parseTsresol(order binary.ByteOrder, body []byte) uint64 {
+	off := 8 // options follow linktype(2) + reserved(2) + snaplen(4)
+	for off+4 <= len(body) {
+		code := order.Uint16(body[off : off+2])
+		l := int(order.Uint16(body[off+2 : off+4]))
+		off += 4
+		if code == 0 || off+l > len(body) { // opt_endofopt or a malformed option
+			break
+		}
+		if code == 9 && l >= 1 {
+			v := body[off]
+			if v&0x80 != 0 { // the high bit means a negative power of two
+				return uint64(1) << (v & 0x7F)
+			}
+			u := uint64(1)
+			for k := byte(0); k < v && k < 19; k++ {
+				u *= 10
+			}
+			return u
+		}
+		off += (l + 3) &^ 3 // option values are padded to 4 bytes
+	}
+	return 0
+}
+
+// pcapngWall converts a pcapng packet timestamp (high, low halves) into
+// microseconds, given the interface's units per second. A zero timestamp is
+// reported as unknown so a capture without per-packet times skips the rate check.
+func pcapngWall(high, low uint32, unitsPerSec uint64) (int64, bool) {
+	ts := uint64(high)<<32 | uint64(low)
+	if ts == 0 {
+		return 0, false
+	}
+	if unitsPerSec == 0 {
+		unitsPerSec = 1_000_000
+	}
+	if unitsPerSec >= 1_000_000 {
+		return int64(ts / (unitsPerSec / 1_000_000)), true
+	}
+	return int64(ts) * int64(1_000_000/unitsPerSec), true
 }
