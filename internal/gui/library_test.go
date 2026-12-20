@@ -90,7 +90,8 @@ func TestLibraryPanelRenders(t *testing.T) {
 
 // TestLibraryPanelCollapses opens and folds the play list from the top bar's
 // sidebar switch: shown, it heads the panel; folded, it leaves the wall the
-// whole width.
+// whole width. The slide keeps the list drawn while it travels and hides it
+// once the panel has folded away.
 func TestLibraryPanelCollapses(t *testing.T) {
 	l := newLibraryApp(t)
 	l.addSource(t, "大门口", "http://127.0.0.1/live.flv")
@@ -110,14 +111,85 @@ func TestLibraryPanelCollapses(t *testing.T) {
 	}
 
 	l.toggleTreeVisible()
-	tt.Frame()
-	if l.treeVisible.Peek() || tt.HasText("播放列表") {
-		t.Fatalf("collapse button did not hide the play list\ntexts: %v", tt.Texts())
+	tt.Advance(100 * time.Millisecond)
+	if l.treeVisible.Peek() || !tt.HasText("播放列表") || !tt.Animating() {
+		t.Fatalf("folded play list did not slide out\ntexts: %v", tt.Texts())
+	}
+	tt.Advance(200 * time.Millisecond)
+	if tt.Animating() || tt.HasText("播放列表") {
+		t.Fatalf("folded play list stayed on screen\ntexts: %v", tt.Texts())
 	}
 	if !tt.HasText("1 分屏") {
 		t.Fatalf("wall disappeared with the play list\ntexts: %v", tt.Texts())
 	}
 	shot(t, tt, "library-collapsed")
+
+	l.toggleTreeVisible()
+	tt.Advance(100 * time.Millisecond)
+	if !l.treeVisible.Peek() || !tt.HasText("播放列表") || !tt.Animating() {
+		t.Fatalf("shown play list did not slide in\ntexts: %v", tt.Texts())
+	}
+	tt.Advance(200 * time.Millisecond)
+	if tt.Animating() || !tt.HasText("播放列表") {
+		t.Fatalf("shown play list did not come to rest\ntexts: %v", tt.Texts())
+	}
+	shot(t, tt, "library-open")
+}
+
+// TestLibraryPanelGripResizes drags the grip between the wall and the list: it
+// resizes the panel within its clamps, remembers the width, and a double click
+// puts it back at the default width without a slide.
+func TestLibraryPanelGripResizes(t *testing.T) {
+	l := newLibraryApp(t)
+	l.addSource(t, "大门口", "http://127.0.0.1/live.flv")
+	l.reloadLibrary()
+	tt := ui.NewTester(l.View, 1280, 800)
+	tt.Frame()
+
+	grip := func() ui.Rect {
+		t.Helper()
+		r, ok := tt.Find("Divider")
+		if !ok {
+			t.Fatalf("no divider grip in the play list\ntexts: %v", tt.Texts())
+		}
+		return r
+	}
+	z := l.zoomFactor()
+	// Left widens the panel: the grip sits on its left edge.
+	at := grip().Center()
+	tt.Drag(at, ui.Point{X: at.X - 100, Y: at.Y})
+	want := clampPanelWidth(defaultTreeWidth + 100/z)
+	if got := l.libWidth.Peek(); got-want > 1 || want-got > 1 {
+		t.Fatalf("dragging left set the panel to %v, want %v", got, want)
+	}
+	if l.lib.width != l.libWidth.Peek() {
+		t.Errorf("dragged width = %v, remembered %v", l.libWidth.Peek(), l.lib.width)
+	}
+	if tt.Animating() {
+		t.Error("the drag slid instead of following the pointer")
+	}
+	// Past the window's left edge the panel stops at its maximum.
+	at = grip().Center()
+	tt.Drag(at, ui.Point{X: 0, Y: at.Y})
+	if got := l.libWidth.Peek(); got != panelMaxWidth {
+		t.Fatalf("dragging far left set the panel to %v, want %v", got, panelMaxWidth)
+	}
+	// Past the right edge it stops at its minimum.
+	at = grip().Center()
+	tt.Drag(at, ui.Point{X: 1279, Y: at.Y})
+	if got := l.libWidth.Peek(); got != panelMinWidth {
+		t.Fatalf("dragging far right set the panel to %v, want %v", got, panelMinWidth)
+	}
+	// A double click puts it back at the default width.
+	at = grip().Center()
+	tt.PressButton(at, 0, 2)
+	tt.ReleaseButton(at, 0)
+	if got := l.libWidth.Peek(); got != defaultTreeWidth {
+		t.Fatalf("double clicking the grip set the panel to %v, want %v", got, defaultTreeWidth)
+	}
+	if tt.Animating() {
+		t.Error("resetting the width slid instead of landing at once")
+	}
 }
 
 // TestLibrarySearchFiltersSources checks the name-or-address search, which the

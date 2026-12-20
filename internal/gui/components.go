@@ -76,6 +76,8 @@ func sidedSurface(width float32, build func()) ui.Element {
 	attrs := []style.Attr{style.Height(style.Fill)}
 	if width > 0 {
 		attrs = append(attrs, style.Width(width))
+	} else {
+		attrs = append(attrs, style.Width(style.Fill))
 	}
 	return ui.Row().Style(attrs...).Children(func() {
 		ui.Column().Style(style.Grow(1), style.Height(style.Fill), style.Background(fill)).Children(build)

@@ -103,7 +103,6 @@ func (a *App) applyDefaultView() {
 	a.lib.width = defaultTreeWidth
 	a.toolbarVisible = true
 	a.treeVisible.Set(false)
-	a.treeAnimOn.Set(false)
 	a.libWidth.Set(float32(defaultTreeWidth))
 	if a.patrolLeftSig != nil {
 		a.patrolLeftSig.Set(a.patrolLeft)

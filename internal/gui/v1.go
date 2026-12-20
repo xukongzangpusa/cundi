@@ -34,8 +34,6 @@ func (a *App) initReactive() {
 	a.subMenuFor = ui.NewSignal("")
 	a.splitOpen = ui.NewSignal(false)
 	a.treeVisible = ui.NewSignal(false)
-	a.treeAnimOn = ui.NewSignal(false)
-	a.treeAnimWidth = ui.NewSignal(float32(0))
 	a.libWidth = ui.NewSignal(float32(defaultTreeWidth))
 	a.libSel = ui.NewSignal("")
 	a.toastText = ui.NewSignal("")

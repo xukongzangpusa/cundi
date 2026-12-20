@@ -208,12 +208,6 @@ type App struct {
 	// own units (before the interface scale), so the next start reopens the same
 	// view at any zoom.
 	winWidth, winHeight int
-	// treeAnim* drive the play list's show/hide: the window width and the
-	// panel width travel together, so the pictures keep their size.
-	treeAnimFrom  int
-	treeAnimTo    int
-	treeAnimWall  int
-	treeAnimAt    time.Time
 
 	// layouts are the saved snapshots the 媒体 menu lists.
 	layouts          []data.Layout
@@ -300,18 +294,16 @@ type App struct {
 	theme *ui.Signal[string]
 	// zoom is the interface scale factor, handed to the window as it changes.
 	zoom *ui.Signal[float32]
-	// onTop, menuOpen, subMenuOpen, subMenuFor, splitOpen, treeVisible,
-	// treeAnimOn and treeAnimWidth are the controls' own state.
-	onTop         *ui.Signal[bool]
-	menuOpen      *ui.Signal[int]
-	subMenuOpen   *ui.Signal[bool]
-	subMenuFor    *ui.Signal[string]
-	splitOpen     *ui.Signal[bool]
-	treeVisible   *ui.Signal[bool]
-	treeAnimOn    *ui.Signal[bool]
-	treeAnimWidth *ui.Signal[float32]
-	// libWidth is the play list's width as the split holds it: the divider drags
-	// it and the slide eases it.
+	// onTop, menuOpen, subMenuOpen, subMenuFor, splitOpen and treeVisible are
+	// the controls' own state.
+	onTop       *ui.Signal[bool]
+	menuOpen    *ui.Signal[int]
+	subMenuOpen *ui.Signal[bool]
+	subMenuFor  *ui.Signal[string]
+	splitOpen   *ui.Signal[bool]
+	treeVisible *ui.Signal[bool]
+	// libWidth is the play list's width: the grip drags it and the panel slides
+	// between zero and it.
 	libWidth *ui.Signal[float32]
 	// libSel is the selected source row, bound by the rows' styles so selecting
 	// one never rebuilds the list.

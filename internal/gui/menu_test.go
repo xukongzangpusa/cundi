@@ -496,25 +496,6 @@ func TestLibrarySearchStillKeepsWall(t *testing.T) {
 	}
 }
 
-// TestFoldWallLeavesNoStretchedWindow: folding the play list away must always
-// take the panel's pixels off the window, even when the wall lands under an
-// old "usable" width. Skipping the slide there left the panel hidden but the
-// window still as wide as the panel had grown it, which is what made the wall
-// jump bigger and grow again on the next toggle.
-func TestFoldWallLeavesNoStretchedWindow(t *testing.T) {
-	const delta = 302
-	cases := []struct{ current, want int }{
-		{1102, 800}, // the default window folds back to the wall it grew from
-		{622, 320},  // a window at the floor stops at the floor
-		{500, 320},  // narrower than the panel still folds, clamped to the floor
-	}
-	for _, c := range cases {
-		if got := foldWall(c.current, delta); got != c.want {
-			t.Errorf("foldWall(%d, %d) = %d, want %d", c.current, delta, got, c.want)
-		}
-	}
-}
-
 // TestMenuGroupNamesAreNotDuplicated was the guard on the 视频 menu's dynamic
 // group list. That menu and its list are gone — groups are chosen from the
 // play list and 分组管理 — so there is nothing left to duplicate.

@@ -441,7 +441,7 @@ func (a *App) WindowSize() (int, int) {
 // a still window costs nothing, and skips maximized and full-screen windows,
 // whose page is the screen and not a size worth coming back to.
 func (a *App) rememberWindowSizeAt(sz ui.Size) {
-	if a.win == nil || a.treeAnimOn.Peek() || a.win.IsMaximized() || a.win.IsFullScreen() || a.win.IsMinimized() {
+	if a.win == nil || a.win.IsMaximized() || a.win.IsFullScreen() || a.win.IsMinimized() {
 		return
 	}
 	width, height := sz.Width, sz.Height

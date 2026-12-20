@@ -169,30 +169,16 @@ func (a *App) workspaceView() {
 // to 160..420. The events left for a window of their own, so the wall keeps
 // every pixel the play list does not take.
 //
-// The split stays mounted for the life of the page: hiding the play list
-// collapses it (the pane keeps its content and state), and the slide eases the
-// width signal so the wall never remounts while the panel travels.
+// The panel and the wall are siblings, not a split: the play list's shell
+// carries the width that slides between zero and the panel's open width, so
+// the wall follows it every frame and the divider, its grip and the list stay
+// mounted throughout a show or hide.
 func (a *App) wallWithPanels() {
-	sig := a.libWidth
-	// Split writes the dragged width into the signal; keep the remembered field
-	// (and the debounced save) in step without rebuilding the tree.
-	ui.Watch(sig.Get, func(v float32, _ float32) {
-		if a.treeAnimOn.Peek() {
-			return
-		}
-		if v != a.lib.width {
-			a.lib.width = v
-			a.savePrefs()
-		}
-	})
-	ui.Split(sig, func() {
+	row := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill))
+	row.Children(func() {
 		a.playerWallColumn()
-	}, func() {
-		a.libraryPanel()
-	}).Second().Limits(ui.SplitLimits{SecondMin: panelMinWidth, SecondMax: panelMaxWidth}).
-		Reset(defaultTreeWidth).
-		Collapsed(func() bool { return !a.treeVisible.Get() && !a.treeAnimOn.Get() }).
-		Style(s.Width(s.Fill), s.Height(s.Fill))
+		a.playListShell(row)
+	})
 }
 
 // renderInfoDialogs draws the read-only 窗口属性 dialog; 流信息 lives in its own
@@ -206,7 +192,7 @@ func (a *App) renderInfoDialogs() {
 // playerWallColumn gives the grid every pixel the play list does not take. The
 // control bar floats inside the page, so the column itself is one surface.
 func (a *App) playerWallColumn() {
-	ui.Box().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
+	ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 		a.playerPageView()
 	})
 }

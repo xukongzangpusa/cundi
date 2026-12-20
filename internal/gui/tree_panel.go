@@ -6,137 +6,166 @@
 package gui
 
 import (
-	"math"
 	"time"
 
-	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
+// toggleTreeVisible opens or folds the play list. The panel slides out of the
+// window's right edge and back into it, while the wall gives up or takes back
+// the room frame by frame, so the two never overlap and a toggle mid-slide
+// turns around from where the panel is.
 func (a *App) toggleTreeVisible() {
-	show := !a.treeVisible.Peek()
-	a.treeVisible.Set(show)
-	a.animateTree(show)
+	a.treeVisible.Set(!a.treeVisible.Peek())
 	a.savePrefs()
 	a.touchMenu()
 	a.touchWall()
 }
 
-// treeAnimFor is how long the play list takes to grow out of the frame or fold
-// back into it. IINA's sidebar takes 0.24s and eases in, so the panel leaves
-// slowly and lands with the pictures already settled.
-const treeAnimFor = 240 * time.Millisecond
-
-// animateTree starts the play list's slide. The window and the panel travel
-// together, so the pictures keep the size they had: the list grows out of the
-// frame as PotPlayer's does, only smoothly. The OS owns the bounds while the
-// window is maximized or full screen, and tests run without one, so both take
-// the change at once instead.
-//
-// The split stays mounted; only its width signal travels, so the wall never
-// remounts during the slide.
-func (a *App) animateTree(show bool) {
-	w := a.win
-	if w == nil || w.IsMaximized() || w.IsFullScreen() {
-		a.libWidth.Set(clampPanelWidth(a.lib.width))
-		return
-	}
-	delta := int(math.Round(float64(clampPanelWidth(a.lib.width)+panelGripWidth) * float64(a.zoomFactor())))
-	if delta <= 0 {
-		a.libWidth.Set(clampPanelWidth(a.lib.width))
-		return
-	}
-	b := w.Bounds()
-	// wall is the width the window has with the panel folded away: today's width
-	// when showing, the target when hiding, and the running slide's own frame if
-	// the operator toggles again before it lands.
-	wall := b.Width
-	switch {
-	case a.treeAnimOn.Peek():
-		wall = a.treeAnimWall
-	case !show:
-		wall = foldWall(b.Width, delta)
-	}
-	to := wall + delta
-	if !show {
-		to = wall
-	}
-	a.treeAnimOn.Set(true)
-	a.treeAnimFrom, a.treeAnimTo, a.treeAnimWall = b.Width, to, wall
-	a.treeAnimAt = time.Now()
-	a.treeAnimWidth.Set(a.treePanelWidth(b.Width))
-	a.libWidth.Set(a.treeAnimWidth.Peek())
-	a.after("treeanim", 16*time.Millisecond, a.tickTreeAnim)
-}
-
-// foldWall is the width the window has once the play list folds away: the
-// panel's pixels come off the current width. A window already narrowed past
-// the panel, or one widened by a show the OS refused to resize, would fold
-// below the floor, so the folded width stops at the window's minimum instead —
-// skipping the slide would leave the window open at the panel's size.
-func foldWall(current, delta int) int {
-	if w := current - delta; w > minWindowWidth {
-		return w
-	}
-	return minWindowWidth
-}
-
-// treePanelWidth is the whole region the play list takes while the window is at
-// width, grip included: exactly the pixels the window has over the folded wall,
-// in content units, so the wall never changes size during the slide.
-func (a *App) treePanelWidth(width int) float32 {
-	total := float32(width-a.treeAnimWall) / a.zoomFactor()
-	if total < 0 {
-		return 0
-	}
-	if max := clampPanelWidth(a.lib.width) + panelGripWidth; total > max {
-		return max
-	}
-	return total
-}
-
-// tickTreeAnim moves the slide one frame: the window width eases toward its
-// target and the panel takes exactly the pixels it grew by, so the pictures
-// never change size. It asks for frames until the slide lands.
-func (a *App) tickTreeAnim() {
-	if !a.treeAnimOn.Peek() {
-		return
-	}
-	w := a.win
-	if w == nil || w.IsMaximized() || w.IsFullScreen() {
-		a.treeAnimOn.Set(false)
-		a.libWidth.Set(clampPanelWidth(a.lib.width))
-		return
-	}
-	p := float32(time.Since(a.treeAnimAt)) / float32(treeAnimFor)
-	if p > 1 {
-		p = 1
-	}
-	// Ease in, as the sidebar does: a slow start that gathers pace into the
-	// final width.
-	e := p * p
-	width := int(math.Round(float64(a.treeAnimFrom) + float64(a.treeAnimTo-a.treeAnimFrom)*float64(e)))
-	b := w.Bounds()
-	if width != b.Width {
-		w.SetBounds(mygo.Rectangle{X: b.X, Y: b.Y, Width: width, Height: b.Height})
-	}
-	tw := a.treePanelWidth(width)
-	a.treeAnimWidth.Set(tw)
-	a.libWidth.Set(tw)
-	if p >= 1 {
-		a.treeAnimOn.Set(false)
-		a.treeAnimWidth.Set(0)
-		a.libWidth.Set(clampPanelWidth(a.lib.width))
-		a.savePrefs()
-		return
-	}
-	a.after("treeanim", 16*time.Millisecond, a.tickTreeAnim)
+// panelSlide is the play list's show/hide motion: the width alone, over a
+// quick ease-out. The ease-out answers the click at once and lands softly; the
+// content keeps its open width and is clipped by the travelling shell, so the
+// rows inside never reflow while the panel slides.
+var panelSlide = &ui.Transition{
+	Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut},
+	Width: true,
 }
 
 // panelGripWidth is the resize grip between the play list and the wall.
 const panelGripWidth = 6
 
-// minWindowWidth is the floor the window folds back to when the play list
-// hides. It matches NewWindow's MinWidth: the wall may be as narrow as the
-// operator made the window, but the fold must not push below what can still be
-// grabbed.
-const minWindowWidth = 320
+// panelWallFloor is the narrowest the wall may be left by dragging the grip.
+const panelWallFloor = 120
+
+// playListShell is the play list's column: the grip and the list inside a shell
+// whose width slides between nothing and the remembered panel width. It stays
+// in the layout while it folds, so the wall widens with it frame by frame; it
+// is hidden only once its width has reached zero, so a closed list is neither
+// seen nor read out nor reachable by the pointer.
+func (a *App) playListShell(row ui.Element) {
+	width := func() float32 {
+		if !a.treeVisible.Get() {
+			return 0
+		}
+		return a.libWidth.Get() + panelGripWidth
+	}
+	var shell ui.Element
+	shell = ui.Row().Style(
+		s.Height(s.Fill),
+		s.NoShrink(true),
+		s.Overflow(s.Clip),
+		s.Dynamic(func() s.Attr {
+			return s.Of(s.Width(width()), ui.Animate(panelSlide))
+		}),
+	)
+	moving := shell.Transitioning()
+	size := shell.Size()
+	shell.Hidden(func() bool {
+		return !a.treeVisible.Get() && !moving.Get() && size.Get().Width <= 0.5
+	})
+	shell.Children(func() {
+		a.playListGrip(row)
+		// The list keeps its open width while the shell clips it, so the slide
+		// reveals the list from the window's edge instead of reflowing it.
+		ui.Box().Style(
+			s.Width(func() float32 { return a.libWidth.Get() }),
+			s.Height(s.Fill),
+			s.NoShrink(true),
+		).Children(func() {
+			a.libraryPanel()
+		})
+	})
+}
+
+// playListGrip is the handle between the wall and the list: dragging it resizes
+// the list within its limits and the wall's floor, a double click puts it back
+// at the default width, and Left/Right do the same from the keyboard. It rides
+// in the shell, so it travels with the slide.
+func (a *App) playListGrip(row ui.Element) {
+	hovered := ui.NewSignal(false)
+	dragging := ui.NewSignal(false)
+	var fromWidth, fromX float32
+	grip := ui.Box().Style(
+		s.Width(panelGripWidth),
+		s.Height(s.Fill),
+		s.NoShrink(true),
+		s.Cursor(s.CursorResizeEW),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+	).Focusable().Role(ui.RoleSplitter).Label("Divider")
+	grip.OnHover(func(in bool) { hovered.Set(in) })
+	grip.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods != 0 {
+			return false
+		}
+		switch k.Key {
+		case ui.KeyLeft:
+			a.setPanelWidth(a.libWidth.Peek() + 10)
+		case ui.KeyRight:
+			a.setPanelWidth(a.libWidth.Peek() - 10)
+		default:
+			return false
+		}
+		return true
+	})
+	grip.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			if ev.Clicks == 2 {
+				a.setPanelWidth(defaultTreeWidth)
+				return
+			}
+			fromWidth, fromX = a.libWidth.Peek(), ev.Window.X
+			dragging.Set(true)
+		case ui.PointerMove:
+			if !dragging.Peek() {
+				return
+			}
+			w := fromWidth - (ev.Window.X - fromX)
+			maxW := float32(panelMaxWidth)
+			if lim := row.LayoutBounds().W - panelGripWidth - panelWallFloor; lim < maxW {
+				maxW = lim
+			}
+			if maxW < panelMinWidth {
+				maxW = panelMinWidth
+			}
+			if w > maxW {
+				w = maxW
+			}
+			a.setPanelWidth(w)
+		case ui.PointerRelease, ui.PointerCancel:
+			dragging.Set(false)
+		}
+	})
+	grip.Children(func() {
+		ui.Box().Style(
+			s.Width(1),
+			s.Height(s.Fill),
+			s.Dynamic(func() s.Attr {
+				if hovered.Get() || dragging.Get() {
+					return s.Background(s.Palette.Accent)
+				}
+				return s.Background(s.Palette.Border)
+			}),
+		)
+	})
+}
+
+// setPanelWidth moves the play list to w, clamped to its limits, and remembers
+// it. The change skips the slide so the grip follows the pointer 1:1 and the
+// panel does not lag behind a drag.
+func (a *App) setPanelWidth(w float32) {
+	w = clampPanelWidth(w)
+	if c := currentCtx(); c != nil {
+		c.DisableAnimations()
+	}
+	if a.libWidth != nil {
+		a.libWidth.Set(w)
+	}
+	a.lib.width = w
+	a.savePrefs()
+}
