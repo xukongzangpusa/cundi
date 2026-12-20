@@ -465,13 +465,14 @@ func (a *App) savePrefs() {
 // flushPrefs writes the document when the debounce elapsed. Without a window
 // (headless tests) it writes at once so a test can read the row back.
 func (a *App) flushPrefs() {
-	c := ui.Current()
 	if !a.prefsDirty || a.lib.lib == nil {
 		return
 	}
 	if a.win != nil {
 		if wait := 400*time.Millisecond - time.Since(a.prefsAt); wait > 0 {
-			c.After(wait, func() { a.invalidate() })
+			// One shared wake: the view may rebuild many times during the
+			// debounce (playback, hover) and each rebuild must not add a timer.
+			a.wakeAfter(wait)
 			return
 		}
 	}

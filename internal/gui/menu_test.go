@@ -241,6 +241,7 @@ func TestBareModeShowsOnlyThePicture(t *testing.T) {
 	// picture-only layer proves the layer still draws the dialogs on top.
 	a.playerPage.cellMenuFor, a.playerPage.cellMenuOpen = 0, true
 	a.playerPage.cellMenuX, a.playerPage.cellMenuY = 400, 300
+	a.invalidate()
 	tt.Frame()
 	if err := tt.Click("添加源…"); err != nil {
 		t.Fatalf("添加源 menu item: %v", err)

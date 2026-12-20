@@ -395,9 +395,21 @@ func (a *App) focusPlayerView() {
 		// file, whose controls are the only way to press play again — a live
 		// picture, an idle slot or an error lets the chrome go like a player's.
 		top := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(48)).
-			OnHover(func(in bool) { a.focusTopHover = in; a.invalidateSoon() })
+			OnHover(func(in bool) {
+				if a.focusTopHover == in {
+					return
+				}
+				a.focusTopHover = in
+				a.invalidateSoon()
+			})
 		bottom := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(120)).
-			OnHover(func(in bool) { a.focusBottomHover = in; a.invalidateSoon() })
+			OnHover(func(in bool) {
+				if a.focusBottomHover == in {
+					return
+				}
+				a.focusBottomHover = in
+				a.invalidateSoon()
+			})
 		hold := cell.local && cell.paused
 		alpha := a.chromeOpacity(a.focusTopHover || a.focusBottomHover, hold || a.transportKeyHold())
 		a.chromeAlpha = alpha

@@ -20,6 +20,9 @@ import (
 // View builds the whole player window each frame on the main thread. Background
 // work (pull, decode, audio) publishes through post, so the view only reads state.
 func (a *App) View() {
+	if c := ui.Current(); c != nil {
+		a.mainCtx = c
+	}
 	ui.Dynamic(func() {
 		a.beginFrame()
 		a.ViewBody()
@@ -66,6 +69,9 @@ func (a *App) ViewBody() {
 	a.playerShortcuts()
 	a.tickPatrol()
 	a.tickLocalPositions()
+	if a.playerDecoding(-1) > 0 {
+		a.armPlayWatch(c)
+	}
 	// The focus layer shows one window over everything; the wall keeps decoding
 	// underneath, so leaving it needs no new pull.
 	if a.focusCell >= 0 {
@@ -116,10 +122,6 @@ func (a *App) ViewBody() {
 	a.renderToast()
 }
 
-// dividerGreen is the play list's resize line: WorkBuddy's mint green, which
-// reads as a handle rather than a border.
-var dividerGreen = s.Hex("#10b981")
-
 // syncWindowButtons keeps the system window controls of the hidden title bar on
 // the same side of light and dark as the drawn bar. Windows only; other
 // platforms follow their own appearance, which is what this asks for anyway.
@@ -158,6 +160,10 @@ func (a *App) workspaceView() {
 // wallWithPanels lays out the play list beside the wall, resizable and clamped
 // to 160..420. The events left for a window of their own, so the wall keeps
 // every pixel the play list does not take.
+//
+// The divider is ui.Split, which drags its own signal: the grip keeps the
+// pointer while the width changes, without rebuilding the tree under the
+// press (a rebuilt tree would replace the pressed element and end the drag).
 func (a *App) wallWithPanels() {
 	// A hidden play list leaves the wall the whole width; the top bar's
 	// sidebar switch is always there to bring it back. While the slide runs the
@@ -167,21 +173,34 @@ func (a *App) wallWithPanels() {
 		a.playerWallColumn()
 		return
 	}
-	total := func() float32 {
-		if a.treeAnimOn {
-			return a.treeAnimWidth
-		}
-		return clampPanelWidth(a.lib.width) + panelGripWidth
-	}
-	size := &a.lib.width
 	if a.treeAnimOn {
-		size = &a.treeAnimWidth
+		width := a.treeAnimWidth
+		if width < 0 {
+			width = 0
+		}
+		ui.Row().Style(s.Height(s.Fill), s.Width(s.Fill)).Children(func() {
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill)).Children(func() { a.playerWallColumn() })
+			ui.Box().Style(s.Width(width), s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() { a.libraryPanel() })
+		})
+		return
 	}
-	a.panelSplit(size, total, func() {
-		a.libraryPanel()
-	}, func() {
-		a.playerWallColumn()
+	sig := a.float32Sig(&a.lib.width)
+	// Split writes the dragged width into the signal; keep the remembered
+	// field (and the debounced save) in step without rebuilding the tree.
+	ui.Effect(func() {
+		v := sig.Get()
+		if v != a.lib.width {
+			a.lib.width = v
+			a.savePrefs()
+		}
 	})
+	// The play list sits on the right, so the size measures the second pane.
+	ui.Split(sig, func() {
+		a.playerWallColumn()
+	}, func() {
+		a.libraryPanel()
+	}).Second().Limits(ui.SplitLimits{SecondMin: panelMinWidth, SecondMax: panelMaxWidth}).
+		Style(s.Width(s.Fill), s.Height(s.Fill))
 }
 
 // renderInfoDialogs draws the read-only 窗口属性 dialog; 流信息 lives in its own
@@ -190,94 +209,6 @@ func (a *App) renderInfoDialogs() {
 	if a.propsOpen {
 		a.propsView()
 	}
-}
-
-// panelSplit lays the play list beside the wall with a divider the pointer can
-// find: a six-pixel grip that shows a green line while hovered, drags the
-// panel's width, and saves it when the pointer lets go. total is the whole
-// region the panel takes, grip included; during the play list's slide it shrinks
-// to zero, so the grip folds away with the panel and the wall never changes size.
-func (a *App) panelSplit(size *float32, total func() float32, first, second func()) {
-	reversed := a.cfg.UI.TreeRight
-	width := total()
-	if width < 0 {
-		width = 0
-	}
-	gripWidth := min(width, float32(panelGripWidth))
-	paneWidth := width - gripWidth
-	grip := func() {
-		if gripWidth <= 0 {
-			return
-		}
-		// The line rides the player's edge, so it sits on the side of the grip
-		// that faces the wall.
-		align := s.End
-		if reversed {
-			align = s.Start
-		}
-		side := ui.Column().Style(s.Width(gripWidth), s.Height(s.Fill), s.Align(align), s.Cursor(s.CursorResizeEW)).
-			OnHover(func(in bool) {
-				if a.panelHover != in {
-					a.panelHover = in
-					a.invalidateSoon()
-				}
-			}).OnPointer(func(ev ui.PointerEvent) {
-			switch ev.Kind {
-			case ui.PointerPress:
-				if ev.Button == 0 {
-					a.panelDragging = true
-					a.panelDragX = ev.Window.X
-					a.panelDragW = *size
-					a.invalidate()
-				}
-			case ui.PointerMove:
-				if a.panelDragging {
-					dx := ev.Window.X - a.panelDragX
-					if reversed {
-						dx = -dx
-					}
-					*size = clampPanelWidth(a.panelDragW + dx)
-					a.invalidate()
-				}
-			case ui.PointerRelease, ui.PointerCancel:
-				if a.panelDragging {
-					a.panelDragging = false
-					a.savePrefs()
-					a.invalidate()
-				}
-			}
-		})
-		// The line exists only under the pointer (or during a drag), so at rest
-		// the play list and the wall are one surface. It is one pixel wide and
-		// fades out at both ends, as WorkBuddy's divider does.
-		if a.panelHover || a.panelDragging {
-			side.Children(func() {
-				ui.Column().Style(s.Width(1), s.Height(s.Fill)).IgnoreInput(true).Children(func() {
-					// Short fades at the ends, solid in between: the line reads as
-					// a divider, not a gradient.
-					ui.Box().Style(s.Height(26), s.Width(s.Fill), ui.GradientFill(ui.LinearGradient{From: s.Transparent, To: dividerGreen, Angle: 180}))
-					ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Background(dividerGreen))
-					ui.Box().Style(s.Height(26), s.Width(s.Fill), ui.GradientFill(ui.LinearGradient{From: dividerGreen, To: s.Transparent, Angle: 180}))
-				})
-			})
-		}
-	}
-	pane := func(body func()) {
-		// TODO(mygo 1.0): .Width(paneWidth) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Box().Style(s.Width(paneWidth), s.Height(s.Fill), s.Overflow(s.Clip)).Children(body)
-	}
-	ui.Row().Style(s.Height(s.Fill), s.Width(s.Fill)).Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if reversed {
-			ui.Box().Style(s.Grow(1), s.Height(s.Fill)).Children(second)
-			grip()
-			pane(first)
-			return
-		}
-		pane(first)
-		grip()
-		ui.Box().Style(s.Grow(1), s.Height(s.Fill)).Children(second)
-	})
 }
 
 // playerWallColumn gives the grid every pixel the play list does not take. The
@@ -291,12 +222,13 @@ func (a *App) playerWallColumn() {
 // renderToast is the bottom-center pill shown for 2.2 seconds. A destructive
 // action keeps it longer and adds 撤销, which runs the undo and closes it.
 func (a *App) renderToast() {
-	c := ui.Current()
 	if a.toastText == "" || time.Now().After(a.toastUntil) {
 		a.toastFn = nil
 		return
 	}
-	c.After(time.Until(a.toastUntil), func() { a.invalidate() })
+	// One shared wake timer: rebuilding the toast for another reason must not
+	// add a timer that fires beside it.
+	a.wakeAfter(time.Until(a.toastUntil))
 
 	// The local transport occupies the strip along the bottom; the pill steps
 	// above it so it never covers a control the operator may need.
@@ -403,6 +335,7 @@ func New(cfg conf.PlayerFile, log *slog.Logger, libs ...Library) *App {
 	a.focusCell = -1
 	a.menuOpen = -1
 	a.rev = ui.NewSignal(0)
+	a.clockSig = ui.NewSignal(time.Now().Format("15:04:05"))
 	a.cellDropOver = -1
 	a.binds = map[any]any{}
 	a.scrolls = map[string]*ui.ScrollState{}
@@ -451,6 +384,8 @@ func New(cfg conf.PlayerFile, log *slog.Logger, libs ...Library) *App {
 			a.playerPage.active = active
 		}
 	}
+	// The first layout is not a split change: no slide-in animation on launch.
+	a.gridSplitSeen = a.playerPage.split
 	return a
 }
 
@@ -477,9 +412,90 @@ func (a *App) post(fn func()) {
 	a.headlessMu.Unlock()
 }
 
+// invalidate asks every window to rebuild its view from the current state.
+// While a pointer button is held the rebuild waits: replacing the elements
+// mid-press would drop the click on release. The state is rebuilt as soon as
+// the button comes up.
 func (a *App) invalidate() {
+	if a.rev == nil {
+		return
+	}
+	if a.pointerHeld() {
+		a.pendingInv = true
+		a.armFlush()
+		return
+	}
+	if a.syncing {
+		// An effect woken by a bind change asked for a rebuild: the sync in
+		// progress (or its caller) will bump once it is done.
+		a.syncAgain = true
+		return
+	}
+	a.pendingInv = false
 	a.syncBinds()
 	a.bump()
+}
+
+// invalidateNow rebuilds at once even while the pointer is held. Only the
+// press handlers that want the press itself to change the tree (a context
+// menu opening on the right button) call it.
+func (a *App) invalidateNow() {
+	if a.rev == nil {
+		return
+	}
+	if a.syncing {
+		a.syncAgain = true
+		return
+	}
+	a.pendingInv = false
+	a.syncBinds()
+	a.bump()
+}
+
+// pointerHeld reports whether a mouse button is down, through the test hook
+// when one is set.
+func (a *App) pointerHeld() bool {
+	if a.pointerHeldFn != nil {
+		return a.pointerHeldFn()
+	}
+	// A headless Tester has no window and injects its own pointer events; the
+	// OS button state would make the tests depend on the operator's mouse.
+	if a.win == nil {
+		return false
+	}
+	return platformPointerHeld()
+}
+
+// armFlush keeps one poll timer running while a rebuild is deferred, and runs
+// the rebuild once the pointer is up. It never runs while no press is held.
+func (a *App) armFlush() {
+	if a.flushArmed {
+		return
+	}
+	c := a.mainCtx
+	if c == nil {
+		a.pendingInv = false
+		a.syncBinds()
+		a.bump()
+		return
+	}
+	a.flushArmed = true
+	var tick func()
+	tick = func() {
+		if !a.pendingInv {
+			a.flushArmed = false
+			return
+		}
+		if a.pointerHeld() {
+			c.After(16*time.Millisecond, tick)
+			return
+		}
+		a.flushArmed = false
+		a.pendingInv = false
+		a.syncBinds()
+		a.bump()
+	}
+	c.After(16*time.Millisecond, tick)
 }
 
 // bump advances the revision every window's view follows, rebuilding the tree.
@@ -490,22 +506,16 @@ func (a *App) bump() {
 }
 
 // beginFrame is called at the top of every window's Dynamic view. It follows
-// the revision signal and keeps one 16 ms timer running so the view rebuilds
-// every frame, as the immediate-mode view did before mygo 1.0.
+// the revision signal, so the tree is rebuilt only when the app invalidates it
+// or an animation asks for the next frame. Rebuilding every frame would replace
+// every element under the pointer, so a press and its release would land on two
+// different nodes and no click would ever complete; it also remounts every
+// video view and burns a core while the wall is idle.
 func (a *App) beginFrame() {
 	if a.rev == nil {
 		a.rev = ui.NewSignal(0)
 	}
 	a.rev.Get()
-	if !a.tickScheduled {
-		a.tickScheduled = true
-		c := ui.Current()
-		c.After(16*time.Millisecond, func() {
-			a.tickScheduled = false
-			a.syncBinds()
-			a.bump()
-		})
-	}
 }
 
 // toast shows the bottom-center pill for 2.2 seconds.

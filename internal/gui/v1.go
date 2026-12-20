@@ -13,8 +13,9 @@ import (
 )
 
 // The helpers here bridge the app's plain pointer-bound fields to mygo 1.0's
-// signal-bound widgets. The view is rebuilt through a revision signal every
-// frame, so a binding only has to keep the signal and the field in step.
+// signal-bound widgets. The view is rebuilt from a revision signal whenever the
+// app invalidates it, so a binding only has to keep the signal and the field in
+// step.
 
 type strBind struct {
 	sig  *ui.Signal[string]
@@ -92,45 +93,62 @@ func (a *App) float32Sig(p *float32) *ui.Signal[float32] {
 // widgets: a value the app wrote itself reaches the control, and a value the
 // user changed in a widget (a popover dismissed by a press outside) reaches
 // the field.
+//
+// Setting a signal runs its effects at once, and an effect may call back into
+// invalidate (a dialog watch closing its flag). That nested call must not
+// rebuild or touch the bind map while it is being ranged over, so it only
+// marks another pass, which runs here before the caller bumps the revision.
 func (a *App) syncBinds() {
-	for k, v := range a.binds {
-		switch b := v.(type) {
-		case *strBind:
-			p := k.(*string)
-			if *p != b.last {
-				b.sig.Set(*p)
-				b.last = *p
-			} else if b.sig.Peek() != *p {
-				*p = b.sig.Peek()
-				b.last = *p
+	if a.syncing {
+		a.syncAgain = true
+		return
+	}
+	a.syncing = true
+	defer func() { a.syncing = false }()
+	for {
+		a.syncAgain = false
+		for k, v := range a.binds {
+			switch b := v.(type) {
+			case *strBind:
+				p := k.(*string)
+				if *p != b.last {
+					b.last = *p
+					b.sig.Set(*p)
+				} else if b.sig.Peek() != *p {
+					*p = b.sig.Peek()
+					b.last = *p
+				}
+			case *boolBind:
+				p := k.(*bool)
+				if *p != b.last {
+					b.last = *p
+					b.sig.Set(*p)
+				} else if b.sig.Peek() != *p {
+					*p = b.sig.Peek()
+					b.last = *p
+				}
+			case *f32Bind:
+				p := k.(*float32)
+				if *p != b.last {
+					b.last = *p
+					b.sig.Set(*p)
+				} else if b.sig.Peek() != *p {
+					*p = b.sig.Peek()
+					b.last = *p
+				}
+			case *floatBind:
+				p := k.(*float32)
+				if *p != b.last {
+					b.last = *p
+					b.sig.Set(float64(*p))
+				} else if float32(b.sig.Peek()) != *p {
+					*p = float32(b.sig.Peek())
+					b.last = *p
+				}
 			}
-		case *boolBind:
-			p := k.(*bool)
-			if *p != b.last {
-				b.sig.Set(*p)
-				b.last = *p
-			} else if b.sig.Peek() != *p {
-				*p = b.sig.Peek()
-				b.last = *p
-			}
-		case *f32Bind:
-			p := k.(*float32)
-			if *p != b.last {
-				b.sig.Set(*p)
-				b.last = *p
-			} else if b.sig.Peek() != *p {
-				*p = b.sig.Peek()
-				b.last = *p
-			}
-		case *floatBind:
-			p := k.(*float32)
-			if *p != b.last {
-				b.sig.Set(float64(*p))
-				b.last = *p
-			} else if float32(b.sig.Peek()) != *p {
-				*p = float32(b.sig.Peek())
-				b.last = *p
-			}
+		}
+		if !a.syncAgain {
+			return
 		}
 	}
 }
@@ -197,9 +215,17 @@ func (a *App) scrollView() ui.Element {
 	return ui.ScrollView().TrackScroll(a.scrollState(callerKey()))
 }
 
+// doubleClickWindow is how close two releases on the same list row must be to
+// count as a double click.
+const doubleClickWindow = 400 * time.Millisecond
+
 // rowPointer wires a list row's single click, double click and right click
-// through one pointer handler.
-func rowPointer(el ui.Element, single, double, right func()) ui.Element {
+// through one pointer handler. key names the row so a repeat release on the
+// same row is recognised as a double click even when the first click rebuilt
+// the view: mygo counts a double click by the pressed node, and a rebuild
+// replaces that node, so the second release would arrive with Clicks 1 and
+// only select the row again.
+func (a *App) rowPointer(el ui.Element, key string, single, double, right func()) ui.Element {
 	return el.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:
@@ -211,10 +237,20 @@ func rowPointer(el ui.Element, single, double, right func()) ui.Element {
 				return
 			}
 			if ev.Clicks >= 2 {
+				a.rowClickKey, a.rowClickAt = "", time.Time{}
 				if double != nil {
 					double()
 				}
-			} else if single != nil {
+				return
+			}
+			now := time.Now()
+			if key != "" && double != nil && a.rowClickKey == key && now.Sub(a.rowClickAt) <= doubleClickWindow {
+				a.rowClickKey, a.rowClickAt = "", time.Time{}
+				double()
+				return
+			}
+			a.rowClickKey, a.rowClickAt = key, now
+			if single != nil {
 				single()
 			}
 		}
@@ -264,8 +300,7 @@ func (a *App) dialogSig(key string) *ui.Signal[bool] {
 }
 
 // wakeAfter asks for a frame after d, keeping at most one wake timer pending:
-// the view rebuilds every frame anyway, so an earlier wake already asked for
-// covers a later one.
+// an earlier wake already asked for covers a later one.
 func (a *App) wakeAfter(d time.Duration) {
 	if d < 0 {
 		d = 0
@@ -282,27 +317,97 @@ func (a *App) wakeAfter(d time.Duration) {
 	})
 }
 
-// invalidateSoon is for state a hover or pointer-move callback changed. The
-// view is rebuilt by the 16 ms tick anyway, and rebuilding inside the callback
-// would replace the elements the rest of the hover chain still names (mygo 1.0
-// runs each node's callback in its own batch), so it only waits for that tick.
-func (a *App) invalidateSoon() {}
+// invalidateSoon is for state a hover or pointer-move callback changed. mygo 1.0
+// runs each node's callback of one event in its own batch, and rebuilding
+// inside the first replaces the elements the rest of the chain still names; the
+// rebuild is queued to the end of the event instead.
+func (a *App) invalidateSoon() {
+	if a.invSoon {
+		return
+	}
+	a.invSoon = true
+	ui.Current().After(0, func() {
+		a.invSoon = false
+		a.invalidate()
+	})
+}
+
+// armClock ticks the toolbar clock signal once a second without rebuilding the
+// view: the signal updates only the text bound to it.
+func (a *App) armClock(c *ui.Context) {
+	now := c.Now()
+	wait := time.Second - now.Sub(now.Truncate(time.Second))
+	if wait <= 0 {
+		wait = time.Second
+	}
+	var tick func()
+	tick = func() {
+		if a.clockSig != nil {
+			a.clockSig.Set(time.Now().Format("15:04:05"))
+		}
+		c.After(time.Second, tick)
+	}
+	c.After(wait, tick)
+}
+
+// cellVolSig returns the volume signal behind cell, making it on first use.
+// The level slider draws from it so a drag repaints without a tree rebuild.
+func (a *App) cellVolSig(cell *playerCell) *ui.Signal[int] {
+	if a.volSigs == nil {
+		a.volSigs = map[*playerCell]*ui.Signal[int]{}
+	}
+	sig, ok := a.volSigs[cell]
+	if !ok {
+		sig = ui.NewSignal(a.cellVolume(cell))
+		a.volSigs[cell] = sig
+	}
+	return sig
+}
+
+// seekSignal ticks when the seek bar's pointer or preview state changes; the
+// bar's drawing and its time pill follow it without rebuilding the tree.
+func (a *App) seekSignal() *ui.Signal[int] {
+	if a.seekSig == nil {
+		a.seekSig = ui.NewSignal(0)
+	}
+	return a.seekSig
+}
+
+// bumpSeek tells the seek bar's bindings that its state changed.
+func (a *App) bumpSeek() {
+	sig := a.seekSignal()
+	sig.Set(sig.Peek() + 1)
+}
+
+// setPop sets a popover's open field and its bound signal without rebuilding
+// the tree: a rebuild would replace the anchor element, and the layer anchored
+// to the old node would dismiss the popover it was just asked to open.
+func (a *App) setPop(p *bool, on bool) {
+	*p = on
+	a.boolSig(p).Set(on)
+}
 
 // wallPointerMoved restarts the wall's idle clock when the pointer moves.
 func (a *App) wallPointerMoved(x, y float32) {
 	now := ui.Current().Now()
-	if !a.wallPointerOn || x != a.wallPointerX || y != a.wallPointerY {
+	changed := !a.wallPointerOn || x != a.wallPointerX || y != a.wallPointerY
+	if changed {
 		a.wallPointerAt = now
 	}
 	a.wallPointerOn = true
 	a.wallPointerX, a.wallPointerY = x, y
-	a.invalidateSoon()
+	if changed {
+		a.invalidateSoon()
+	}
 }
 
 // wallPointerHover records the pointer entering or leaving the picture area.
 // Entering does not restart the idle clock: a rebuilt tree re-enters the same
-// element every frame, and only a real move (wallPointerMoved) wakes it.
+// element, and only a real move (wallPointerMoved) wakes it.
 func (a *App) wallPointerHover(in bool) {
+	if a.wallPointerOn == in {
+		return
+	}
 	a.wallPointerOn = in
 	a.invalidateSoon()
 }

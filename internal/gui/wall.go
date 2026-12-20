@@ -241,9 +241,16 @@ func (a *App) playerGrid() {
 	if a.bareMode || a.gridFullScreen {
 		pad, gap = 0, 0
 	}
-	if a.gridSplitSeen != a.playerPage.split {
+	if !a.gridSeen {
+		// The first layout is not a split change: nothing slides in on launch.
+		a.gridSeen = true
 		a.gridSplitSeen = a.playerPage.split
-		a.gridEnterAt = ui.Current().Now()
+		a.gridEnter = false
+	} else if a.gridSplitSeen != a.playerPage.split {
+		a.gridSplitSeen = a.playerPage.split
+		if !a.bareMode && !a.gridFullScreen {
+			a.gridEnterAt = ui.Current().Now()
+		}
 		a.gridEnter = true
 	} else {
 		a.gridEnter = false
@@ -302,7 +309,9 @@ func (a *App) playerCellView(i int) {
 		}
 	}
 	// A new split slides its slots up into place once, 5px over a quarter second.
-	if !a.gridEnterAt.IsZero() {
+	// The edge-to-edge layers (播放模式, 多画面全屏) skip the slide: they have no
+	// chrome to ride with, and the wake it asks for would rebuild the layer.
+	if !a.gridEnterAt.IsZero() && !a.bareMode && !a.gridFullScreen {
 		elapsed := c.Now().Sub(a.gridEnterAt)
 		if elapsed < 250*time.Millisecond {
 			prog := float32(elapsed) / float32(250*time.Millisecond)
@@ -319,6 +328,9 @@ func (a *App) playerCellView(i int) {
 	dropOver := a.cellDropOver == i
 	box := ui.Box().Style(attrs...).
 		OnHover(func(in bool) {
+			if a.cellHover[i] == in {
+				return
+			}
 			a.cellHover[i] = in
 			a.invalidateSoon()
 		}).
@@ -327,12 +339,14 @@ func (a *App) playerCellView(i int) {
 			case ui.PointerPress:
 				if ev.Button == 1 {
 					// The context menu opens where the press was, on the cell
-					// that was clicked.
-					a.selectPlayerCell(i)
+					// that was clicked. The rebuild runs on the press itself,
+					// so the menu shows at once; the release has nothing left
+					// to do on the cell.
 					st.cellMenuFor = i
 					st.cellMenuX, st.cellMenuY = ev.X, ev.Y
-					st.cellMenuOpen = true
-					a.invalidate()
+					a.selectPlayerCell(i)
+					a.setPop(&st.cellMenuOpen, true)
+					a.invalidateNow()
 				}
 			case ui.PointerRelease:
 				if ev.Button != 0 {
@@ -404,6 +418,11 @@ func (a *App) playerCellView(i int) {
 				dot(s.Hex("#ff453a"), 7)
 				ui.Text(T("wall.recording")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(s.RGBA(255, 255, 255, 0.95)), ui.TextShadow(0, 1, 3, s.RGBA(0, 0, 0, 0.7)), s.SingleLine(true))
 			})
+		}
+		// The context menu works in 播放模式 too: the cell is clickable anyway, and
+		// the menu is where 停止并释放 and 流信息 live for a mouse-only viewer.
+		if st.cellMenuOpen && st.cellMenuFor == i {
+			a.cellMenuAt(i)
 		}
 		// 播放模式 shows the picture alone: no source name and no per-cell
 		// buttons over the image.
@@ -536,11 +555,6 @@ func (a *App) playerCellView(i int) {
 				})
 		}
 	})
-	// The context menu works in 播放模式 too: the cell is clickable anyway, and
-	// the menu is where 停止并释放 and 流信息 live for a mouse-only viewer.
-	if st.cellMenuOpen && st.cellMenuFor == i {
-		a.cellMenuAt(box, i)
-	}
 }
 
 // cellBrackets draws the selection: four corner brackets hugging the slot's own
@@ -647,8 +661,10 @@ func (a *App) cellBrackets(i int, radius float32) {
 }
 
 // cellMenuAt is the wall cell's right-click menu; 添加源 opens the import dialog
-// with this window as its target.
-func (a *App) cellMenuAt(anchor ui.Element, i int) {
+// with this window as its target. The menu anchors on a zero-size marker at the
+// press point inside the cell: anchored to the whole cell a full-window cell
+// (播放模式, 多画面全屏) leaves no room beside it and the list collapses.
+func (a *App) cellMenuAt(i int) {
 	st := &a.playerPage
 	cell := &st.cells[i]
 	// Rows are built the same way the menu bar's drop-downs are, so a right
@@ -656,42 +672,43 @@ func (a *App) cellMenuAt(anchor ui.Element, i int) {
 	// are the menu's own, so both menus read as one system.
 	items := []menuEntry{
 		{icon: "plus", label: T("wall.addSource"), onClick: func() {
-			st.cellMenuOpen = false
+			a.setPop(&st.cellMenuOpen, false)
 			a.openImport(i)
 		}},
 		{icon: "play", label: T("wall.start"), onClick: func() {
-			st.cellMenuOpen = false
+			a.setPop(&st.cellMenuOpen, false)
 			a.playPlayerCell(i)
 		}},
 	}
 	if cell.local {
 		items = append(items, menuEntry{icon: "refresh", label: T("wall.playFromStart"), onClick: func() {
-			st.cellMenuOpen = false
+			a.setPop(&st.cellMenuOpen, false)
 			a.restartLocalCell(i)
 		}})
 	}
 	items = append(items,
 		menuEntry{icon: "stop", label: T("wall.stopRelease"), onClick: func() {
-			st.cellMenuOpen = false
+			a.setPop(&st.cellMenuOpen, false)
 			a.stopPlayerCell(i)
 			a.invalidate()
 		}},
 		menuSep(),
 		menuEntry{icon: "info", label: T("menu.streamInfo"), onClick: func() {
-			st.cellMenuOpen = false
+			a.setPop(&st.cellMenuOpen, false)
 			a.openStreamInfo(i)
 		}},
 		menuEntry{icon: "edit", label: T("wall.windowProps"), onClick: func() {
-			st.cellMenuOpen = false
+			a.setPop(&st.cellMenuOpen, false)
 			a.openProps(i)
 		}},
 		menuSep(),
 		menuEntry{icon: "trash", label: T("wall.clear"), onClick: func() {
-			st.cellMenuOpen = false
+			a.setPop(&st.cellMenuOpen, false)
 			a.clearPlayerCell(i)
 		}},
 	)
-	ui.PopoverBase(anchor, a.boolSig(&st.cellMenuOpen), popoverSurface(190, func() { a.menuDrop(items) }),
+	at := ui.Box().Style(s.Position(s.Absolute), s.Left(st.cellMenuX), s.Top(st.cellMenuY), s.Width(0), s.Height(0))
+	ui.PopoverBase(at, a.boolSig(&st.cellMenuOpen), popoverSurface(190, func() { a.menuDrop(items) }),
 		ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 2})
 	if !st.cellMenuOpen {
 		st.cellMenuFor = -1
@@ -876,13 +893,15 @@ func (a *App) playerToolbar() {
 		ui.Spacer()
 		// The wall's own clock: a green dot and the running second. The split
 		// selector on the left already states how many pictures the grid holds,
-		// so the clock does not repeat it. It asks for the next second boundary
-		// so the hand moves even on a still wall.
-		now := time.Now()
-		a.wakeAfter(time.Second - now.Sub(now.Truncate(time.Second)))
+		// so the clock does not repeat it. The text follows a signal ticked once
+		// a second, so the second hand moves without rebuilding the wall.
+		if !a.clockArmed {
+			a.clockArmed = true
+			a.armClock(ui.Current())
+		}
 		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(0, 6)).Children(func() {
 			dot(s.Hex("#30d158"), 4)
-			ui.Text(now.Format("15:04:05")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			ui.Text(a.clockSig).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		})
 		// The trailing switch shows or hides the play list, which is always on the
 		// window's right.
@@ -985,7 +1004,7 @@ func (a *App) splitTool() {
 	}
 	btn := ui.ButtonBase().Style(attrs...).Tooltip(T("menu.splitPresets"))
 	btn = btn.OnClick(func() {
-		a.splitOpen = !a.splitOpen
+		a.setPop(&a.splitOpen, !a.boolSig(&a.splitOpen).Peek())
 		a.invalidate()
 	}).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -1009,7 +1028,7 @@ func (a *App) splitDrop() {
 			}
 			item := ui.ButtonBase().Style(itemAttrs...)
 			item.OnClick(func() {
-				a.splitOpen = false
+				a.setPop(&a.splitOpen, false)
 				a.setPlayerSplit(n)
 				a.invalidate()
 			}).Children(func() {

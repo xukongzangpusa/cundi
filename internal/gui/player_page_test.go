@@ -450,6 +450,7 @@ func TestPlayerCellAudioControl(t *testing.T) {
 			}
 			// Global off: inert but holding the value the operator chose.
 			a.playerPage.audioOn = false
+			a.invalidate()
 			tt.Frame()
 			off, found := tt.AccessByRole(ui.RoleButton, name)
 			if !found || !off.Disabled {
@@ -460,6 +461,7 @@ func TestPlayerCellAudioControl(t *testing.T) {
 			}
 			// Global on: usable again, same value.
 			a.playerPage.audioOn = true
+			a.invalidate()
 			tt.Frame()
 			on, found := tt.AccessByRole(ui.RoleButton, name)
 			if !found || on.Disabled {

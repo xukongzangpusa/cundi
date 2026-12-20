@@ -37,8 +37,17 @@ func (a *App) closeStreamInfo() {
 }
 
 func (a *App) streamInfoView() {
-	c := ui.Current()
 	st := &a.streamInfo
+
+	// Refresh once a second while the dialog is visible and its box is ticked.
+	// One shared wake timer: the view also rebuilds for other reasons while a
+	// stream plays, and each rebuild must not add a timer of its own.
+	if st.open && st.auto {
+		if time.Since(st.updated) >= time.Second {
+			st.updated = time.Now()
+		}
+		a.wakeAfter(time.Until(st.updated.Add(time.Second)))
+	}
 
 	a.dialogCard(a.closeStreamInfo, 780, func() {
 		ui.Column().Style(s.Height(dialogHeight(540))).Children(func() {
@@ -69,16 +78,6 @@ func (a *App) streamInfoView() {
 			})
 		})
 	})
-	// Refresh once a second, but only while the dialog is visible and the box is
-	// ticked; the pass that refreshes schedules the next one.
-	if st.open && st.auto {
-		if wait := time.Until(st.updated.Add(time.Second)); wait > 0 {
-			c.After(wait, func() { a.invalidate() })
-		} else {
-			st.updated = time.Now()
-			a.invalidate()
-		}
-	}
 }
 
 func (a *App) streamInfoList() {

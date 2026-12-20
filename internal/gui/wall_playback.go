@@ -697,16 +697,74 @@ func (a *App) localPlaying() bool {
 	return false
 }
 
+// armPlayWatch keeps a 100 ms watchdog running while any window is loading or
+// playing. mygo 1.0 repaints only when a signal changes, so a stream that ended
+// or failed is noticed here instead of on a paint pass; the same timer moves
+// the local transport's progress line while its bar is on screen, and never
+// runs when nothing is playing.
+func (a *App) armPlayWatch(c *ui.Context) {
+	if a.watchArmed {
+		return
+	}
+	a.watchArmed = true
+	a.playWatchTick(c)
+}
+
+// playWatchTick runs one watchdog pass and reschedules itself while anything is
+// still decoding. watchArmed stays set for the whole chain: a rebuild triggered
+// from inside the pass (a cell failing, the chrome redrawing) calls armPlayWatch
+// again, and it must see the running chain instead of starting a second one.
+func (a *App) playWatchTick(c *ui.Context) {
+	var tick func()
+	tick = func() {
+		active := false
+		for i := 0; i < a.playerPage.split; i++ {
+			cell := &a.playerPage.cells[i]
+			if cell.state != cellPlaying || cell.video == nil {
+				continue
+			}
+			active = true
+			if err := ui.Untrack(cell.video.Err); err != nil {
+				a.playerCellFailed(i, err)
+			} else if ui.Untrack(cell.video.Ended) {
+				a.playerCellFailed(i, errStreamEnded)
+			}
+		}
+		// The transport's clock and progress line move while the bar is on
+		// screen; redraw at a calm pace and never while the chrome is hidden.
+		if a.watchTicks%2 == 0 && a.chromeAlpha > 0.01 && (a.localPlaying() || active) {
+			a.invalidate()
+		}
+		a.watchTicks++
+		if active || a.playerDecoding(-1) > 0 {
+			c.After(100*time.Millisecond, tick)
+			return
+		}
+		a.watchArmed = false
+	}
+	c.After(100*time.Millisecond, tick)
+}
+
 // tickLocalPositions writes the place of every playing file about every five
-// seconds, so a crash or a power cut costs at most that much progress.
+// seconds, so a crash or a power cut costs at most that much progress. It arms
+// one timer instead of asking for a redraw: writing a number to disk must not
+// replace the elements under the pointer or remount the video views.
 func (a *App) tickLocalPositions() {
 	if !a.localPlaying() {
 		return
 	}
 	if wait := positionSaveEvery - time.Since(a.positionsAt); wait > 0 {
-		a.wakeAfter(wait)
+		a.armPositionSave(ui.Current(), wait)
 		return
 	}
+	a.savePositionsNow()
+	if a.localPlaying() {
+		a.armPositionSave(ui.Current(), positionSaveEvery)
+	}
+}
+
+// savePositionsNow stores every playing local file's place on the main thread.
+func (a *App) savePositionsNow() {
 	a.positionsAt = time.Now()
 	for i := 0; i < a.playerPage.split; i++ {
 		cell := &a.playerPage.cells[i]
@@ -714,7 +772,25 @@ func (a *App) tickLocalPositions() {
 			a.storeLocalPosition(cell)
 		}
 	}
-	a.wakeAfter(positionSaveEvery)
+}
+
+// armPositionSave keeps one position-save timer running while a local file
+// plays, rescheduling itself without redrawing the wall.
+func (a *App) armPositionSave(c *ui.Context, wait time.Duration) {
+	if a.posArmed {
+		return
+	}
+	a.posArmed = true
+	var tick func()
+	tick = func() {
+		a.posArmed = false
+		a.savePositionsNow()
+		if a.localPlaying() {
+			a.posArmed = true
+			c.After(positionSaveEvery, tick)
+		}
+	}
+	c.After(wait, tick)
 }
 
 // seekLocalCell moves a file to target. MyGo's own Seek decodes from the start

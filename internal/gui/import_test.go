@@ -315,6 +315,7 @@ func TestImportDialogRenders(t *testing.T) {
 	l.closeImport()
 	l.openImportFiles(-1)
 	l.lib.importFiles = []string{`C:\videos\a.mp4`}
+	l.invalidate()
 	tt.Frame()
 	for _, want := range []string{"打开多个文件", "已选 1 个文件", "a.mp4", "选择文件"} {
 		if !tt.HasText(want) {

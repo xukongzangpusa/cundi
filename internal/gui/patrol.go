@@ -71,7 +71,6 @@ func (a *App) patrolSeconds() int {
 // reaches zero. The countdown is shown in the toolbar while rotation is on.
 // 播放模式 is a film filling the window, so rotation holds there too.
 func (a *App) tickPatrol() {
-	c := ui.Current()
 	if !a.patrol || a.focusCell >= 0 || a.gridFullScreen || a.bareMode {
 		return
 	}
@@ -89,9 +88,10 @@ func (a *App) tickPatrol() {
 			a.patrolNextGroup()
 			a.patrolLeft = a.patrolSeconds()
 		}
-		a.invalidate()
 	}
-	c.After(time.Until(a.patrolAt), func() { a.invalidate() })
+	// One shared wake for the next tick: patrolNextGroup and any other state
+	// change rebuild the view, and the rebuild re-arms this from the clock.
+	a.wakeAfter(time.Until(a.patrolAt))
 }
 
 // patrolNextGroup selects the next group in the order 轮播管理 keeps: the

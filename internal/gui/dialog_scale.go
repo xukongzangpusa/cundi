@@ -6,6 +6,7 @@
 package gui
 
 import (
+	"fmt"
 	"math"
 
 	s "github.com/egoist/mygo/style"
@@ -42,14 +43,17 @@ func (a *App) scaleView() {
 		ui.Column().Children(func() {
 			dialogHeader(T("dlg.customScale"), T("dlg.customScaleHint"), 460, a.closeScaleDialog)
 			ui.Column().Style(s.Padding(14), s.Gap(10)).Children(func() {
+				v := a.floatSig(&a.scaleCustom)
 				ui.Row().Style(s.Align(s.Center)).Children(func() {
 					ui.Text(T("dlg.scaleFactor")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1))
-					ui.Textf("%d%%", int(a.scaleCustom+0.5)).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.FontWeight(s.Bold))
+					ui.Text(func() string { return fmt.Sprintf("%d%%", int(math.Round(v.Get()))) }).
+						Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.FontWeight(s.Bold))
 				})
-				v := a.floatSig(&a.scaleCustom)
+				// The slider writes its own signal, and the percentage above
+				// follows it: rebuilding the dialog on each drag step would
+				// replace the pressed slider and end the drag.
 				ui.Slider(v, 80, 200).Style(s.Width(s.Fill)).OnChange(func() {
 					a.scaleCustom = float32(math.Round(v.Peek()))
-					a.invalidate()
 				})
 				ui.Text(T("dlg.scaleRange")).
 					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))

@@ -58,13 +58,12 @@ func (a *App) noteManageSearch() {
 }
 
 func (a *App) flushManageSearch() {
-	c := ui.Current()
 	st := &a.lib
 	if st.manageSearchAt.IsZero() {
 		return
 	}
 	if d := time.Until(st.manageSearchAt); d > 0 {
-		c.After(d, func() { a.invalidate() })
+		a.wakeAfter(d)
 		return
 	}
 	st.manageSearchAt = time.Time{}

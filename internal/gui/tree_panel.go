@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 func (a *App) toggleTreeVisible() {
@@ -92,7 +91,6 @@ func (a *App) treePanelWidth(width int) float32 {
 // target and the panel takes exactly the pixels it grew by, so the pictures
 // never change size. It asks for frames until the slide lands.
 func (a *App) tickTreeAnim() {
-	c := ui.Current()
 	if !a.treeAnimOn {
 		return
 	}
@@ -120,7 +118,7 @@ func (a *App) tickTreeAnim() {
 		a.savePrefs()
 		return
 	}
-	c.After(16*time.Millisecond, func() { a.invalidate() })
+	a.wakeAfter(16 * time.Millisecond)
 }
 
 // panelGripWidth is the resize grip between the play list and the wall.

@@ -500,6 +500,7 @@ func TestHelpContactAboutDialogs(t *testing.T) {
 	tt := ui.NewTester(l.View, 1400, 900)
 
 	l.helpOpen = true
+	l.invalidate()
 	tt.Frame()
 	for _, want := range []string{"使用说明", "声音只有一个出口", "Ctrl + L", "Ctrl + I", "F1", "右键", "快捷键"} {
 		if !tt.HasText(want) {
@@ -510,6 +511,7 @@ func TestHelpContactAboutDialogs(t *testing.T) {
 	l.helpOpen = false
 
 	l.contactOpen = true
+	l.invalidate()
 	tt.Frame()
 	// 联系我们 carries one address and one WeChat, nothing else: the website and
 	// the phone number it used to list were placeholders nobody could reach.
@@ -526,6 +528,7 @@ func TestHelpContactAboutDialogs(t *testing.T) {
 	l.contactOpen = false
 
 	l.aboutOpen = true
+	l.invalidate()
 	tt.Frame()
 	for _, want := range []string{"关于 Cundi 播放器", buildinfo.String(), "xukongzangpusa", "459685578@qq.com"} {
 		if !tt.HasText(want) {

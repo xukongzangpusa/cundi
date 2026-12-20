@@ -465,6 +465,11 @@ func (a *App) setCellVolume(i, percent int) {
 	if cell.sink != nil {
 		cell.sink.SetVolume(percent)
 	}
+	// The slider's own signal repaints the bar in place while the pointer
+	// drags it; the rebuild keeps the rest of the transport in step.
+	if sig := a.volSigs[cell]; sig != nil {
+		sig.Set(percent)
+	}
 	a.invalidate()
 }
 
@@ -489,6 +494,7 @@ func (a *App) volumeSlider(i int, cell *playerCell) {
 		}
 		a.setCellVolume(i, int(math.Round(frac*100)))
 	}
+	sig := a.cellVolSig(cell)
 	bar := ui.Box().Style(style.Width(width), style.Height(height), style.Cursor(style.CursorPointer)).
 		Tooltip(fmt.Sprintf(T("player.windowVolume"), i+1)).
 		OnPointer(func(ev ui.PointerEvent) {
@@ -508,8 +514,14 @@ func (a *App) volumeSlider(i int, cell *playerCell) {
 				}
 			}
 		})
-	level := float32(a.cellVolume(cell)) / 100
 	bar.Draw(func(pt *ui.Painter, r ui.Rect) {
+		level := float32(sig.Peek()) / 100
+		if level < 0 {
+			level = 0
+		}
+		if level > 1 {
+			level = 1
+		}
 		cy := r.Y + r.H/2
 		pt.Fill(ui.Rect{X: r.X, Y: cy - trackH/2, W: r.W, H: trackH}, p.track, trackH/2)
 		if level > 0 {
@@ -518,6 +530,69 @@ func (a *App) volumeSlider(i int, cell *playerCell) {
 		kx := r.X + r.W*level
 		pt.Fill(ui.Rect{X: kx - knobSize/2, Y: cy - knobSize/2, W: knobSize, H: knobSize}, p.ink, knobSize/2)
 	})
+	// Repaint in place as the level changes: a tree rebuild mid-drag would
+	// replace the pressed bar and end the drag.
+	ui.Effect(func() {
+		sig.Get()
+		bar.Repaint()
+	})
+}
+
+// seekBar geometry: the track sits inside the bar's insets, and the time pill
+// is this wide.
+const (
+	seekInset  = float32(5)
+	seekTrackH = float32(3)
+	seekPillW  = float32(56)
+)
+
+// seekBarFrac maps a pointer x on a bar of width to 0..1 inside its insets.
+func seekBarFrac(x, width float32) float64 {
+	inner := width - seekInset*2
+	if inner <= 0 {
+		return 0
+	}
+	f := float64((x - seekInset) / inner)
+	if f < 0 {
+		return 0
+	}
+	if f > 1 {
+		return 1
+	}
+	return f
+}
+
+// seekBarProbe is the time under x on a bar of width showing total.
+func seekBarProbe(x, width float32, total time.Duration) time.Duration {
+	return time.Duration(seekBarFrac(x, width) * float64(total))
+}
+
+// seekBarActive reports whether the bar shows its hover/drag tick and pill.
+func (a *App) seekBarActive(i int, cell *playerCell) bool {
+	return a.seekHover || (a.seekDown && a.seekCell == i) || cell.seekDrag
+}
+
+// seekBarKnobFrac is where the tick sits: at the played position, or under the
+// pointer while the bar is hovered or dragged.
+func (a *App) seekBarKnobFrac(i int, cell *playerCell, width float32, total, pos time.Duration) float64 {
+	shown := pos
+	if cell.seekSet {
+		shown = cell.seekTo
+	}
+	frac := 0.0
+	if total > 0 {
+		frac = float64(shown) / float64(total)
+	}
+	if a.seekBarActive(i, cell) && total > 0 {
+		frac = float64(seekBarProbe(a.seekX, width, total)) / float64(total)
+	}
+	if frac < 0 {
+		frac = 0
+	}
+	if frac > 1 {
+		frac = 1
+	}
+	return frac
 }
 
 // localSeekBar is the dock's progress bar: a thin track and fill with a tick of
@@ -525,36 +600,30 @@ func (a *App) volumeSlider(i int, cell *playerCell) {
 // the pointer. A press previews the time under the pointer, the file is
 // reopened when the press ends, and the bar keeps showing the target until the
 // new position plays, so the tick never springs back to where it was.
+//
+// The pointer state lives in the app, and the bar draws from it and follows a
+// signal: dragging repaints in place instead of rebuilding the tree, which
+// would replace the pressed bar and end the drag.
 func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
 	c := ui.Current()
-	const (
-		inset  = float32(5)
-		trackH = float32(3)
-	)
 	p := colors()
 	t := ui.Untrack(c.Theme)
-	fracAt := func(x, width float32) float64 {
-		inner := width - inset*2
-		if inner <= 0 {
-			return 0
-		}
-		f := float64((x - inset) / inner)
-		if f < 0 {
-			return 0
-		}
-		if f > 1 {
-			return 1
-		}
-		return f
-	}
-	probeAt := func(x, width float32) time.Duration {
-		return time.Duration(fracAt(x, width) * float64(total))
-	}
+	sig := a.seekSignal()
 	var bar ui.Element
 	bar = ui.Box().Style(style.Grow(1), style.Height(18), style.Cursor(style.CursorPointer)).
 		OnHover(func(in bool) {
+			if a.seekHover == in {
+				return
+			}
 			a.seekHover = in
-			a.invalidateSoon()
+			a.bumpSeek()
+		}).
+		OnPointerMove(func(x, y float32) {
+			if a.seekDown {
+				return
+			}
+			a.seekX = x
+			a.bumpSeek()
 		}).
 		OnPointer(func(ev ui.PointerEvent) {
 			w := a.seekW
@@ -567,88 +636,35 @@ func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
 					return
 				}
 				a.seekHover, a.seekX, a.seekDown, a.seekCell, a.seekW = true, ev.X, true, i, w
-				if w > inset*2 {
+				if w > seekInset*2 {
 					cell.seekDrag = true
-					cell.seekTo, cell.seekSet = probeAt(ev.X, w), true
+					cell.seekTo, cell.seekSet = seekBarProbe(ev.X, w, total), true
 				}
-				a.invalidate()
+				a.bumpSeek()
 			case ui.PointerMove:
 				a.seekX = ev.X
-				if a.seekDown && a.seekCell == i && w > inset*2 {
-					cell.seekTo, cell.seekSet = probeAt(ev.X, w), true
+				if a.seekDown && a.seekCell == i && w > seekInset*2 {
+					cell.seekTo, cell.seekSet = seekBarProbe(ev.X, w, total), true
 				}
-				a.invalidate()
+				a.bumpSeek()
 			case ui.PointerRelease, ui.PointerCancel:
 				if ev.Button != 0 || !a.seekDown || a.seekCell != i {
 					return
 				}
 				a.seekDown = false
-				if w > inset*2 {
-					probe := probeAt(ev.X, w)
-					cell.seekDrag = false
+				a.seekX = ev.X
+				probe, seek := time.Duration(0), false
+				if w > seekInset*2 {
+					probe, seek = seekBarProbe(ev.X, w, total), true
 					cell.seekTo, cell.seekSet = probe, true
-					a.seekLocalCell(i, probe)
-				} else {
-					cell.seekDrag = false
 				}
-				a.invalidate()
+				cell.seekDrag = false
+				a.bumpSeek()
+				if seek {
+					a.seekLocalCell(i, probe)
+				}
 			}
 		})
-
-	width := bar.Bounds().W
-	if width <= 0 {
-		width = a.seekW
-	}
-	over := a.seekHover || (a.seekDown && a.seekCell == i)
-	px := a.seekX
-	dragging := cell.seekDrag
-	active := over || dragging
-
-	var probe time.Duration
-	if active && width > inset*2 {
-		probe = probeAt(px, width)
-	}
-	if a.seekDown && a.seekCell == i && width > inset*2 {
-		// A press previews the time under the pointer; the file is reopened
-		// when the press ends.
-		cell.seekDrag = true
-		cell.seekTo, cell.seekSet = probe, true
-		dragging, active = true, true
-	} else if dragging && width > inset*2 {
-		// A drag that ended without a release event (the pointer left): move
-		// there now.
-		cell.seekDrag = false
-		cell.seekTo, cell.seekSet = probe, true
-		a.seekLocalCell(i, probe)
-		dragging, active = false, over
-	}
-
-	shown := pos
-	if cell.seekSet {
-		shown = cell.seekTo
-	}
-	frac := 0.0
-	if total > 0 {
-		frac = float64(shown) / float64(total)
-		if frac < 0 {
-			frac = 0
-		}
-		if frac > 1 {
-			frac = 1
-		}
-	}
-	// While the pointer is on the bar the tick sits under it, which is what the
-	// operator aims with; the fill keeps showing the position that is playing.
-	knobFrac := frac
-	if active && total > 0 {
-		knobFrac = float64(probe) / float64(total)
-		if knobFrac < 0 {
-			knobFrac = 0
-		}
-		if knobFrac > 1 {
-			knobFrac = 1
-		}
-	}
 
 	look := lookFor(a.effectiveMode())
 	halo := style.RGBA(0, 0, 0, 0.5)
@@ -656,55 +672,88 @@ func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
 		halo = style.RGBA(255, 255, 255, 0.55)
 	}
 	bar.Draw(func(pt *ui.Painter, r ui.Rect) {
-		w := r.W - inset*2
+		w := r.W - seekInset*2
 		if w <= 0 {
 			return
 		}
+		shown := pos
+		if cell.seekSet {
+			shown = cell.seekTo
+		}
+		frac := 0.0
+		if total > 0 {
+			frac = float64(shown) / float64(total)
+			if frac < 0 {
+				frac = 0
+			}
+			if frac > 1 {
+				frac = 1
+			}
+		}
+		active := a.seekBarActive(i, cell)
+		knobFrac := a.seekBarKnobFrac(i, cell, r.W, total, pos)
 		cy := r.Y + r.H/2
-		pt.Fill(ui.Rect{X: r.X + inset, Y: cy - trackH/2, W: w, H: trackH}, p.track, trackH/2)
+		pt.Fill(ui.Rect{X: r.X + seekInset, Y: cy - seekTrackH/2, W: w, H: seekTrackH}, p.track, seekTrackH/2)
 		filled := w * float32(frac)
 		if filled > 0 {
-			pt.Fill(ui.Rect{X: r.X + inset, Y: cy - trackH/2, W: filled, H: trackH}, p.ink.Alpha(0.9), trackH/2)
+			pt.Fill(ui.Rect{X: r.X + seekInset, Y: cy - seekTrackH/2, W: filled, H: seekTrackH}, p.ink.Alpha(0.9), seekTrackH/2)
 		}
 		th := float32(12)
 		if active {
 			th = 14
 		}
-		kx := r.X + inset + w*float32(knobFrac)
+		kx := r.X + seekInset + w*float32(knobFrac)
 		kr := ui.Rect{X: kx - 1.25, Y: cy - th/2, W: 2.5, H: th}
 		pt.Shadow(kr, 1, 0, 0, 4, 0, halo)
 		pt.Fill(kr, look.tick, 1)
 	})
 
-	if active && width > inset*2 {
-		label := mediaClock(probe)
-		// IINA paints the scrub position on a solid pill lifted off the picture:
-		// near-white figures on a dark disc with a hairline and a soft shadow.
-		// A black disc on a black frame used to swallow the label, so the pill
-		// takes the lifted surface tone instead; the light look flips to a white
-		// disc with dark figures.
-		bg, ink, hair := style.Palette.Surface, p.stageInk, style.RGBA(255, 255, 255, 0.12)
-		if !t.Dark {
-			bg, ink, hair = style.Hex("#ffffff"), style.Hex("#1c1c1e"), style.RGBA(0, 0, 0, 0.14)
-		}
-		lw := float32(56)
-		// Nudged to the knob, so it sits directly above it instead of above the
-		// row's left edge, and clamped inside the bar.
-		knobX := inset + (width-inset*2)*float32(knobFrac)
-		lx := knobX - lw/2
-		if lx < 0 {
-			lx = 0
-		}
-		if lx > width-lw {
-			lx = width - lw
-		}
-		bar.Children(func() {
-			ui.Box().Style(style.Position(style.Absolute), style.Left(lx), style.Top(-26), style.Width(lw), style.Height(20), style.Align(style.Center), style.Justify(style.Center), style.Radius(6), style.Background(bg), style.BorderWidth(1), style.BorderColor(hair), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: style.RGBA(0, 0, 0, 0.45)})).IgnoreInput(true).
+	width := bar.Bounds().W
+	if width <= 0 {
+		width = a.seekW
+	}
+	// IINA paints the scrub position on a solid pill lifted off the picture:
+	// near-white figures on a dark disc with a hairline and a soft shadow.
+	// A black disc on a black frame used to swallow the label, so the pill
+	// takes the lifted surface tone instead; the light look flips to a white
+	// disc with dark figures.
+	bg, ink, hair := style.Palette.Surface, p.stageInk, style.RGBA(255, 255, 255, 0.12)
+	if !t.Dark {
+		bg, ink, hair = style.Hex("#ffffff"), style.Hex("#1c1c1e"), style.RGBA(0, 0, 0, 0.14)
+	}
+	bar.Children(func() {
+		ui.Show(func() bool {
+			sig.Get()
+			return a.seekBarActive(i, cell) && width > seekInset*2
+		}, func() {
+			ui.Box().Style(style.Position(style.Absolute),
+				style.Left(func() float32 {
+					sig.Get()
+					knobX := seekInset + (width-seekInset*2)*float32(a.seekBarKnobFrac(i, cell, width, total, pos))
+					lx := knobX - seekPillW/2
+					if lx < 0 {
+						lx = 0
+					}
+					if lx > width-seekPillW {
+						lx = width - seekPillW
+					}
+					return lx
+				}),
+				style.Top(-26), style.Width(seekPillW), style.Height(20), style.Align(style.Center), style.Justify(style.Center), style.Radius(6),
+				style.Background(bg), style.BorderWidth(1), style.BorderColor(hair),
+				style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: style.RGBA(0, 0, 0, 0.45)})).IgnoreInput(true).
 				Children(func() {
-					ui.Text(label).Style(style.FontSize(11), style.TextColor(ink))
+					ui.Text(func() string {
+						sig.Get()
+						return mediaClock(seekBarProbe(a.seekX, width, total))
+					}).Style(style.FontSize(11), style.TextColor(ink))
 				})
 		})
-	}
+	})
+	ui.Effect(func() {
+		sig.Get()
+		bar.Repaint()
+	})
 }
 
 // mediaClock formats a position as mm:ss, or h:mm:ss for a long film.

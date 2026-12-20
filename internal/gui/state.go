@@ -267,14 +267,6 @@ type App struct {
 	// toolbarVisible and treeVisible are the 视图 menu's two checked panels.
 	toolbarVisible bool
 	treeVisible    bool
-	// panelDragging is true while the play list's divider is being dragged, so
-	// the width is saved once when the pointer lets go rather than every frame.
-	panelDragging bool
-	// panelHover is whether the pointer rests on the divider; panelDragX and
-	// panelDragW remember where the drag began.
-	panelHover         bool
-	panelDragX         float32
-	panelDragW         float32
 	// importDragOver and windowDragOver track a dragged file over the import
 	// drop zone and over the window.
 	importDragOver bool
@@ -324,13 +316,52 @@ type App struct {
 	carouselIntervalInput string
 	carouselIntervalErr   string
 
-	// mygo 1.0 is retained: the view runs once and follows signals. The wall
-	// still keeps its state in the fields above and rebuilds the tree through a
-	// revision signal, so the old per-frame code keeps working: bump advances
-	// rev, every window's root Dynamic reads it, and a 16 ms timer advances it
-	// while the window lives.
-	rev           *ui.Signal[int]
+	// rev is the revision signal every window's root Dynamic follows; bump
+	// advances it and rebuilds the tree.
+	rev *ui.Signal[int]
+	// tickScheduled is kept for older call sites; the view no longer ticks.
 	tickScheduled bool
+	// mainCtx is the main window's context, captured as its view is made.
+	// invalidate uses it to poll for the pointer's release while a rebuild is
+	// deferred, and tests get their timers from the same place.
+	mainCtx *ui.Context
+	// pendingInv marks a rebuild asked for while a pointer button was held
+	// down; flushArmed marks the poll timer that runs it once the button is up.
+	// Rebuilding mid-press replaces the element under the pointer, so the
+	// release lands on a different node and the click never completes.
+	pendingInv bool
+	flushArmed bool
+	// pointerHeldFn overrides the OS pointer-button check in tests.
+	pointerHeldFn func() bool
+	// rowClickKey and rowClickAt remember the last list row released, so a
+	// second release on the same row counts as a double click even if the
+	// first click rebuilt the view and replaced the row's node.
+	rowClickKey string
+	rowClickAt  time.Time
+	// syncing guards syncBinds against re-entry from effects it wakes;
+	// syncAgain marks one more pass once the current one ends.
+	syncing   bool
+	syncAgain bool
+	// volSigs holds each window's volume signal, so the level slider redraws
+	// while dragging without rebuilding the tree.
+	volSigs map[*playerCell]*ui.Signal[int]
+	// seekSig ticks whenever the seek bar's hover or drag state changes, so
+	// the bar repaints in place while the pointer holds it.
+	seekSig *ui.Signal[int]
+	// invSoon marks a rebuild already queued for the end of the current event.
+	invSoon bool
+	// clockSig is the wall clock text, ticked by a timer so the clock does not
+	// need a redraw of the whole tree every second.
+	clockSig   *ui.Signal[string]
+	clockArmed bool
+	// posArmed marks the local-position save timer as running.
+	posArmed bool
+	// watchArmed marks the playback watchdog timer as running.
+	watchArmed bool
+	// watchTicks counts watchdog passes; every other pass refreshes the chrome.
+	watchTicks int
+	// gridSeen marks the wall's first layout, so launch does not animate.
+	gridSeen bool
 	// binds holds the signals behind pointer-bound inputs (map[*string]*ui.Signal[string]
 	// and map[*bool]*ui.Signal[bool]); syncBinds copies the App fields into them.
 	binds map[any]any

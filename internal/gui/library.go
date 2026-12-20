@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/data"
 	"github.com/xukongzangpusa/cundi/internal/pull"
@@ -384,13 +383,12 @@ func (a *App) noteLibrarySearch() {
 }
 
 func (a *App) flushLibrarySearch() {
-	c := ui.Current()
 	st := &a.lib
 	if st.searchAt.IsZero() {
 		return
 	}
 	if d := time.Until(st.searchAt); d > 0 {
-		c.After(d, func() { a.invalidate() })
+		a.wakeAfter(d)
 		return
 	}
 	st.searchAt = time.Time{}

@@ -464,6 +464,35 @@ func TestRowDoubleClickPlaysIntoTheWindowPickedFirst(t *testing.T) {
 	}
 }
 
+// TestSourceRowDoubleClickPlays: two clicks on the same row through the view
+// start the source. The first click rebuilds the tree, so the second release
+// lands on a new node with mygo's click count reset to one; the row must still
+// recognise the repeat as a double click.
+func TestSourceRowDoubleClickPlays(t *testing.T) {
+	l := newLibraryApp(t)
+	l.autoPlay = false
+	src := l.addSource(t, "大门口", "http://127.0.0.1:1/live.flv")
+	l.reloadLibrary()
+	tt := ui.NewTester(l.View, 1280, 800)
+	tt.Frame()
+	r, ok := tt.Find("大门口")
+	if !ok {
+		t.Fatalf("source row not found\ntexts: %v", tt.Texts())
+	}
+	x, y := r.X+r.W/2, r.Y+r.H/2
+	tt.ClickAt(ui.Point{X: x, Y: y})
+	tt.Frame()
+	if got := l.lib.selected; got != src.ID {
+		t.Fatalf("selected = %q after the first click, want %q", got, src.ID)
+	}
+	time.Sleep(120 * time.Millisecond)
+	tt.ClickAt(ui.Point{X: x, Y: y})
+	tt.Frame()
+	if got := l.playerPage.cells[0].sourceID; got != src.ID {
+		t.Fatalf("cell 0 sourceID = %q after a double click, want %q", got, src.ID)
+	}
+}
+
 // TestListSelectionBracketsEveryWindow: the row picked in the play list marks
 // every window playing that source, not only the active one, and the mark does
 // not wait for the pointer to enter the picture. It is transient: the hold ends

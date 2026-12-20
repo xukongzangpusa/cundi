@@ -190,10 +190,19 @@ func (a *App) dialogCard(onClose func(), width float32, build func()) ui.Element
 	radius, backdrop, blur := float32(10), style.RGBA(0, 0, 0, 0.5), float32(40)
 	key := callerKey()
 	open := a.dialogSig(key)
+	// A backdrop press or Escape closes the layer through the signal, without
+	// the app's own close path having run: clear the flag that opened the dialog
+	// so the next open starts clean instead of needing a second press.
+	ui.Watch(open.Get, func(on, prev bool) {
+		if !on && prev {
+			onClose()
+			a.invalidate()
+		}
+	})
 	if !open.Peek() {
+		// The dialog was dismissed by its backdrop or Escape and is opening
+		// again: its signal starts the layer over.
 		open.Set(true)
-		onClose()
-		return ui.Box()
 	}
 	ui.DialogBase(open, func(backdropEl, panel ui.Element) {
 		backdropEl.Style(style.Background(backdrop))
@@ -301,10 +310,11 @@ func (a *App) dialogTextArea(value *string, placeholder string, height float32) 
 // pill. Width is the trigger's width.
 func (a *App) compactSelect(value *string, options []string, width float32, onChange ...func()) ui.Element {
 	p := colors()
-	sig := a.strSig(value)
-	// The view rebuilds every frame, so the select's open state has to live
-	// outside the widget: one signal per call site keeps the list up while the
-	// pointer is on it.
+	// The value is often a local derived from state every pass (the pager's
+	// page size, a dialog's current pick): a fresh signal seeded from it is
+	// enough, and keeping it out of the app's bind table stops each rebuild
+	// from adding a dead entry there. Only the open state must persist.
+	sig := ui.NewSignal(*value)
 	sel := ui.SelectBaseOpen(sig, a.keyedBool("select:"+callerKey(), false))
 	trigger := sel.Trigger.Style(style.Width(width), style.Height(24), style.Padding(0, 8), style.Radius(ctrlRadius(2)),
 		style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Cursor(style.CursorPointer),
@@ -319,7 +329,7 @@ func (a *App) compactSelect(value *string, options []string, width float32, onCh
 	})
 	trigger.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
-			ui.Text(*value).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.Grow(1), style.SingleLine(true), style.Ellipsis("…"))
+			ui.Text(func() string { return sig.Get() }).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.Grow(1), style.SingleLine(true), style.Ellipsis("…"))
 			icon("down", 11, style.Palette.TextMuted)
 		})
 	})

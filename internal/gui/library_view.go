@@ -155,7 +155,7 @@ func (a *App) libraryTree() {
 					ui.Text(groupLabel(g, st.counts[g.ID])).Style(style.FontSize(11.5), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 				})
 				// One click browses a group; only a double click loads it onto the wall.
-				rowPointer(el,
+				a.rowPointer(el, n.key,
 					func() { a.showLibraryGroup(g.ID) },
 					func() { a.showLibraryGroup(g.ID); a.loadGroupToWall(g.ID) },
 					nil)
@@ -175,7 +175,7 @@ func (a *App) libraryTree() {
 			})
 			el = el.DragFrom(func() any { return sourceDrag(src.ID) })
 			sourceTip(el, src.Name, sourceAddress(src))
-			rowPointer(el,
+			a.rowPointer(el, n.key,
 				func() {
 					st.selected = src.ID
 					st.rowSrc, st.rowCell, st.rowAt = src.ID, a.playerPage.active, time.Now()
@@ -228,14 +228,14 @@ func (a *App) libraryGroupRow(g data.MediaGroup) {
 		ui.Textf("%d", st.counts[g.ID]).Style(style.FontSize(10.5), style.TextColor(countInk))
 	})
 	// One click browses a group; only a double click plays it onto the wall.
-	rowPointer(el,
+	a.rowPointer(el, "g:"+g.ID,
 		func() { a.showLibraryGroup(g.ID) },
 		func() { a.showLibraryGroup(g.ID); a.loadGroupToWall(g.ID) },
 		func() {
 			if !g.System {
 				st.menuFor = "g:" + g.ID
-				st.menuOpen = true
-				a.invalidate()
+				a.setPop(&st.menuOpen, true)
+				a.invalidateNow()
 			}
 		})
 	if st.menuOpen && st.menuFor == "g:"+g.ID {
@@ -266,7 +266,7 @@ func (a *App) librarySourceRow(s data.MediaSource) {
 	})
 	el = el.DragFrom(func() any { return sourceDrag(s.ID) })
 	sourceTip(el, s.Name, sourceAddress(s))
-	rowPointer(el,
+	a.rowPointer(el, "s:"+s.ID,
 		func() {
 			// One click selects the row and the window showing it; the window it
 			// starts from is remembered for the double click that may follow. The list
@@ -280,8 +280,8 @@ func (a *App) librarySourceRow(s data.MediaSource) {
 		func() {
 			st.selected = s.ID
 			st.menuFor = s.ID
-			st.menuOpen = true
-			a.invalidate()
+			a.setPop(&st.menuOpen, true)
+			a.invalidateNow()
 		})
 	if st.menuOpen && st.menuFor == s.ID {
 		a.sourceMenuAt(el, s)
@@ -302,7 +302,7 @@ func (a *App) popoverItem(label string, danger bool, fn func()) {
 }
 
 func (a *App) closeMenu() {
-	a.lib.menuOpen = false
+	a.setPop(&a.lib.menuOpen, false)
 	a.lib.menuFor = ""
 }
 

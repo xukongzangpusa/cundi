@@ -168,6 +168,15 @@ func (a *App) infoWindowViewBody() {
 	c.SetMenuPresentation(ui.PopoverMenus)
 	ui.Shortcut(0, ui.KeyEscape, a.closeStreamInfo)
 	st := &a.streamInfo
+	// Only the 窗口 tab reads changing stream data; the event list repaints
+	// when the wall records something. One shared wake timer covers the
+	// refresh, however many times the view rebuilds meanwhile.
+	if st.open && st.auto && st.tab == infoTabWindow {
+		if time.Since(st.updated) >= time.Second {
+			st.updated = time.Now()
+		}
+		a.wakeAfter(time.Until(st.updated.Add(time.Second)))
+	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 		a.peerTitleBand("info", T("info.title"), T("info.subtitle"), a.closeStreamInfo)
@@ -178,16 +187,6 @@ func (a *App) infoWindowViewBody() {
 		}
 		a.infoCellPane()
 	})
-	// Only the 窗口 tab reads changing stream data; the event list repaints when
-	// the wall records something.
-	if st.open && st.auto && st.tab == infoTabWindow {
-		if wait := time.Until(st.updated.Add(time.Second)); wait > 0 {
-			c.After(wait, func() { a.invalidate() })
-		} else {
-			st.updated = time.Now()
-			a.invalidate()
-		}
-	}
 }
 
 // infoTabBar switches between the per-window inspector and the event feed.

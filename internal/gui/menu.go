@@ -132,7 +132,7 @@ func (a *App) menuBarView() {
 				}
 				btn := ui.ButtonBase().Style(attrs...)
 				btn = btn.OnClick(func() {
-					if a.menuOpen == i {
+					if open.Peek() {
 						a.menuOpen = -1
 						open.Set(false)
 					} else {
