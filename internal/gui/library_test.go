@@ -493,6 +493,35 @@ func TestSourceRowDoubleClickPlays(t *testing.T) {
 	}
 }
 
+// TestTreeScrollSurvivesRebuild: the play list is a virtual tree rebuilt on
+// every state change; its scroll position must survive the rebuild, or the
+// list snaps back to the top whenever a click or the playback watchdog
+// refreshes the view.
+func TestTreeScrollSurvivesRebuild(t *testing.T) {
+	l := newLibraryApp(t)
+	l.lib.mode = "tree"
+	for i := 0; i < 40; i++ {
+		l.addSource(t, fmt.Sprintf("源%02d", i), fmt.Sprintf("http://127.0.0.1/%d.flv", i))
+	}
+	l.reloadLibrary()
+	l.invalidate()
+	tt := ui.NewTester(l.View, 1280, 800)
+	tt.Frame()
+	if _, ok := tt.Find("源00"); !ok {
+		t.Fatalf("source row missing\ntexts: %v", tt.Texts())
+	}
+	tt.Scroll(ui.Point{X: 1150, Y: 400}, 0, 300)
+	tt.Frame()
+	if _, ok := tt.Find("源00"); ok {
+		t.Fatal("wheel did not scroll the play list")
+	}
+	l.invalidate()
+	tt.Frame()
+	if _, ok := tt.Find("源00"); ok {
+		t.Fatal("rebuild reset the play list's scroll to the top")
+	}
+}
+
 // TestListSelectionBracketsEveryWindow: the row picked in the play list marks
 // every window playing that source, not only the active one, and the mark does
 // not wait for the pointer to enter the picture. It is transient: the hold ends

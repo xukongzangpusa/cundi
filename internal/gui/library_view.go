@@ -189,7 +189,7 @@ func (a *App) libraryTree() {
 					st.menuOpen = true
 					a.invalidate()
 				})
-		}).Expanded(a.treeOpen).Style(style.Grow(1), style.Width(style.Fill))
+		}).Expanded(a.treeOpen).TrackScroll(a.scrollState("library.tree")).Style(style.Grow(1), style.Width(style.Fill))
 	tree.Style(style.Grow(1), style.Width(style.Fill))
 }
 
