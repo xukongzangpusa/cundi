@@ -6,31 +6,32 @@
 package gui
 
 import (
+	"math"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// toggleTreeVisible opens or folds the play list. The panel slides out of the
-// window's right edge and back into it, while the wall gives up or takes back
-// the room frame by frame, so the two never overlap and a toggle mid-slide
-// turns around from where the panel is.
+// toggleTreeVisible opens or folds the play list. With a normal window the
+// window itself grows or shrinks by the panel's pixels while the wall keeps its
+// width, so the pictures never change size as the list comes out of or goes
+// back into the frame; maximized, full screen, a window at its floor, and
+// windows without bounds (tests) fold the list inside the frame instead.
 func (a *App) toggleTreeVisible() {
-	a.treeVisible.Set(!a.treeVisible.Peek())
+	show := !a.treeVisible.Peek()
+	from := a.panelShownWidthNow()
+	a.startPanelSlide(show, from)
+	a.treeVisible.Set(show)
 	a.savePrefs()
 	a.touchMenu()
 	a.touchWall()
 }
 
-// panelSlide is the play list's show/hide motion: the width alone, over a
-// quick ease-out. The ease-out answers the click at once and lands softly; the
-// content keeps its open width and is clipped by the travelling shell, so the
-// rows inside never reflow while the panel slides.
-var panelSlide = &ui.Transition{
-	Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut},
-	Width: true,
-}
+// panelSlideFor is how long the play list takes to come out or fold back. The
+// ease-out answers the click at once and lands softly.
+const panelSlideFor = 200 * time.Millisecond
 
 // panelGripWidth is the resize grip between the play list and the wall.
 const panelGripWidth = 6
@@ -38,44 +39,248 @@ const panelGripWidth = 6
 // panelWallFloor is the narrowest the wall may be left by dragging the grip.
 const panelWallFloor = 120
 
+// minWindowWidth is the floor the window folds back to when the play list
+// hides. It matches NewWindow's MinWidth: the wall may be as narrow as the
+// operator made the window, but the fold must not push below what can still be
+// grabbed.
+const minWindowWidth = 320
+
 // playListShell is the play list's column: the grip and the list inside a shell
-// whose width slides between nothing and the remembered panel width. It stays
-// in the layout while it folds, so the wall widens with it frame by frame; it
-// is hidden only once its width has reached zero, so a closed list is neither
-// seen nor read out nor reachable by the pointer.
+// whose width travels between nothing and the remembered panel width. The list
+// keeps its open width while the shell clips it, so the slide reveals it from
+// the window's edge instead of reflowing every row on the way. A closed list is
+// hidden, so it is neither seen nor read out nor reachable by the pointer.
 func (a *App) playListShell(row ui.Element) {
-	width := func() float32 {
-		if !a.treeVisible.Get() {
-			return 0
-		}
-		return a.libWidth.Get() + panelGripWidth
-	}
+	// The loop that drives the slide belongs to this window and goes with the
+	// page; the view is built once per page, so the old one is already gone.
+	a.panelLoop = ui.OnFrame(a.stepPanelSlide)
+	ui.AfterFrame(a.afterPanelFrame)
 	var shell ui.Element
 	shell = ui.Row().Style(
 		s.Height(s.Fill),
 		s.NoShrink(true),
 		s.Overflow(s.Clip),
-		s.Dynamic(func() s.Attr {
-			return s.Of(s.Width(width()), ui.Animate(panelSlide))
-		}),
+		s.Width(func() float32 { return a.panelShellWidth() }),
 	)
-	moving := shell.Transitioning()
-	size := shell.Size()
 	shell.Hidden(func() bool {
-		return !a.treeVisible.Get() && !moving.Get() && size.Get().Width <= 0.5
+		return !a.treeVisible.Get() && a.panelShellWidth() <= 0.5
 	})
 	shell.Children(func() {
 		a.playListGrip(row)
-		// The list keeps its open width while the shell clips it, so the slide
-		// reveals the list from the window's edge instead of reflowing it.
 		ui.Box().Style(
-			s.Width(func() float32 { return a.libWidth.Get() }),
+			s.Width(a.libWidth),
 			s.Height(s.Fill),
 			s.NoShrink(true),
 		).Children(func() {
 			a.libraryPanel()
 		})
 	})
+}
+
+// panelShellWidth is the width the shell shows now: the width the slide is at
+// while it travels, the open width with the list shown, nothing with it folded.
+func (a *App) panelShellWidth() float32 {
+	if a.panelAnimOn {
+		return a.panelW.Get()
+	}
+	if a.treeVisible.Get() {
+		return a.libWidth.Get() + panelGripWidth
+	}
+	return 0
+}
+
+// panelShownWidthNow is the width the shell shows before a toggle starts its
+// slide: where the slide is if one runs, else the open or folded width.
+func (a *App) panelShownWidthNow() float32 {
+	if a.panelAnimOn {
+		return a.panelW.Peek()
+	}
+	if a.treeVisible.Peek() {
+		return a.libWidth.Peek() + panelGripWidth
+	}
+	return 0
+}
+
+// startPanelSlide starts the slide from where the list shows toward where show
+// asks it to go. It begins from the shown width, so a toggle mid-slide turns
+// around from there; the width the wall keeps is taken once and held for the
+// whole slide.
+func (a *App) startPanelSlide(show bool, from float32) {
+	target := float32(0)
+	if show {
+		target = a.libWidth.Peek() + panelGripWidth
+	}
+	if from == target {
+		a.stopPanelSlide()
+		a.panelW.Set(target)
+		return
+	}
+	c := currentCtx()
+	if c == nil {
+		c = a.mainCtx
+	}
+	// No window, no wall page mounted (the panel is not on screen to travel):
+	// take the width at once.
+	if a.panelLoop == nil || c == nil || a.page == nil || a.page.Peek() != 0 {
+		a.stopPanelSlide()
+		a.panelW.Set(target)
+		return
+	}
+	resize, wall := false, float32(0)
+	if a.win != nil && !a.win.IsMaximized() && !a.win.IsFullScreen() && !a.win.IsMinimized() {
+		room := c.Size().Peek().Width
+		switch {
+		case a.panelAnimOn && a.panelAnimResize:
+			// Mid-slide the window is already the wall's width plus the list's.
+			resize, wall = true, a.panelAnimWall
+		case show:
+			// Showing: the window grows and the wall keeps its width.
+			resize, wall = true, room
+		default:
+			// Hiding: the window gives back the panel's pixels, unless the
+			// wall it would fold to is under the window's floor.
+			wall = room - from
+			if wall < 0 {
+				wall = 0
+			}
+			width := float32(a.win.Bounds().Width) - float32(math.Round(float64(from*a.zoomFactor())))
+			resize = width >= minWindowWidth
+		}
+	}
+	a.panelAnimOn = true
+	a.panelAnimResize = resize
+	a.panelAnimFrom, a.panelAnimTo = from, target
+	a.panelAnimWall = wall
+	a.panelAnimAt = c.Now()
+	a.panelW.Set(from)
+	if resize {
+		a.wallLock.Set(wall)
+	}
+	if !a.panelLoop.Running() {
+		a.panelLoop.Start()
+	}
+}
+
+// stopPanelSlide ends the slide where it is and frees the wall, as a drag on
+// the grip or a rebuilt page does.
+func (a *App) stopPanelSlide() {
+	a.panelAnimOn = false
+	a.panelAnimResize = false
+	a.panelResizePending = false
+	if a.panelLoop != nil && a.panelLoop.Running() {
+		a.panelLoop.Stop()
+	}
+	if a.wallLock != nil {
+		a.wallLock.Set(0)
+	}
+}
+
+// stepPanelSlide moves the slide one frame on the window's own clock. While
+// the window resizes, the list fills whatever room the frame has over the wall
+// it holds, and the bounds for the next frame's size are left to afterPanelFrame,
+// so the window never grows ahead of what the frame painted: the wall never
+// moves and no strip of the new size goes unpainted.
+func (a *App) stepPanelSlide(f ui.Frame) bool {
+	if !a.panelAnimOn {
+		return false
+	}
+	p := float32(f.Now.Sub(a.panelAnimAt)) / float32(panelSlideFor)
+	if p < 0 {
+		p = 0
+	}
+	if p > 1 {
+		p = 1
+	}
+	w := a.panelAnimFrom + (a.panelAnimTo-a.panelAnimFrom)*ui.EaseOut(p)
+	if p >= 1 {
+		w = a.panelAnimTo
+	}
+	if a.panelAnimResize && a.win != nil {
+		if a.win.IsMaximized() || a.win.IsFullScreen() || a.win.IsMinimized() {
+			// The OS owns the bounds now: finish the slide inside the frame.
+			a.panelAnimResize = false
+			a.panelResizePending = false
+			if a.wallLock != nil {
+				a.wallLock.Set(0)
+			}
+		}
+	}
+	if a.panelAnimResize && a.win != nil {
+		a.panelAnimNext, a.panelResizePending = w, true
+		if p >= 1 {
+			a.panelAnimOn = false
+			a.panelAnimResize = false
+			a.panelW.Set(a.panelAnimTo)
+			if a.wallLock != nil {
+				a.wallLock.Set(0)
+			}
+			a.savePrefs()
+			return false
+		}
+		a.panelW.Set(a.panelShownWidth())
+		return true
+	}
+	a.panelW.Set(w)
+	if p >= 1 {
+		a.panelAnimOn = false
+		a.savePrefs()
+		return false
+	}
+	return true
+}
+
+// afterPanelFrame resizes the window for the next frame once this one has been
+// painted: the next frame then lays out in the new room with the list already
+// filling it, so the wall keeps its width and nothing is painted short.
+func (a *App) afterPanelFrame() {
+	if !a.panelResizePending {
+		return
+	}
+	a.panelResizePending = false
+	a.setPanelWindowWidth(a.panelAnimNext)
+}
+
+// panelShownWidth is the width the list fills in the room the frame has over
+// the wall it holds.
+func (a *App) panelShownWidth() float32 {
+	c := currentCtx()
+	if c == nil {
+		c = a.mainCtx
+	}
+	if c == nil {
+		return a.panelW.Peek()
+	}
+	w := c.Size().Peek().Width - a.panelAnimWall
+	if w < 0 {
+		return 0
+	}
+	return w
+}
+
+// setPanelWindowWidth sets the window to the wall's width plus the list's,
+// keeping its place and height.
+func (a *App) setPanelWindowWidth(shown float32) {
+	w := a.win
+	if w == nil {
+		return
+	}
+	b := w.Bounds()
+	width := panelWindowWidth(a.panelAnimWall, shown, a.zoomFactor())
+	if width == b.Width {
+		return
+	}
+	w.SetBounds(mygo.Rectangle{X: b.X, Y: b.Y, Width: width, Height: b.Height})
+}
+
+// panelWindowWidth is the window width, in the window's DIPs, that holds a wall
+// of wall DIPs beside a play list of shown DIPs at the interface scale zoom,
+// never under the window's floor.
+func panelWindowWidth(wall, shown, zoom float32) int {
+	width := int(math.Round(float64((wall + shown) * zoom)))
+	if width < minWindowWidth {
+		return minWindowWidth
+	}
+	return width
 }
 
 // playListGrip is the handle between the wall and the list: dragging it resizes
@@ -156,16 +361,26 @@ func (a *App) playListGrip(row ui.Element) {
 }
 
 // setPanelWidth moves the play list to w, clamped to its limits, and remembers
-// it. The change skips the slide so the grip follows the pointer 1:1 and the
-// panel does not lag behind a drag.
+// it. The grip follows the pointer 1:1: any slide in flight stops and the
+// panel lands on the pointer's width at once.
 func (a *App) setPanelWidth(w float32) {
 	w = clampPanelWidth(w)
-	if c := currentCtx(); c != nil {
-		c.DisableAnimations()
-	}
+	a.stopPanelSlide()
 	if a.libWidth != nil {
 		a.libWidth.Set(w)
 	}
+	if a.treeVisible.Peek() && a.panelW != nil {
+		a.panelW.Set(w + panelGripWidth)
+	}
 	a.lib.width = w
 	a.savePrefs()
+}
+
+// resetPanel closes the play list at once, without a slide, as restoring the
+// default view does.
+func (a *App) resetPanel() {
+	a.stopPanelSlide()
+	if a.panelW != nil {
+		a.panelW.Set(0)
+	}
 }

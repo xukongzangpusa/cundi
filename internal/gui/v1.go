@@ -35,6 +35,8 @@ func (a *App) initReactive() {
 	a.splitOpen = ui.NewSignal(false)
 	a.treeVisible = ui.NewSignal(false)
 	a.libWidth = ui.NewSignal(float32(defaultTreeWidth))
+	a.panelW = ui.NewSignal(float32(0))
+	a.wallLock = ui.NewSignal(float32(0))
 	a.libSel = ui.NewSignal("")
 	a.toastText = ui.NewSignal("")
 	a.chrome = ui.NewSignal(float32(0))

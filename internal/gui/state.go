@@ -208,6 +208,22 @@ type App struct {
 	// own units (before the interface scale), so the next start reopens the same
 	// view at any zoom.
 	winWidth, winHeight int
+	// panelAnim* drive the play list's slide: the shown shell width travels
+	// from panelAnimFrom to panelAnimTo between panelAnimAt, and with
+	// panelAnimResize the window grows or shrinks by the same pixels around
+	// panelAnimWall, the width the wall keeps while it does. panelLoop is the
+	// window's frame loop that steps the slide.
+	panelAnimOn     bool
+	panelAnimResize bool
+	panelAnimFrom   float32
+	panelAnimTo     float32
+	panelAnimWall   float32
+	// panelAnimNext is the width the window takes for the next frame, set by
+	// the slide and applied after the frame painted (panelResizePending).
+	panelAnimNext     float32
+	panelResizePending bool
+	panelAnimAt       time.Time
+	panelLoop         *ui.FrameLoop
 
 	// layouts are the saved snapshots the 媒体 menu lists.
 	layouts          []data.Layout
@@ -303,8 +319,12 @@ type App struct {
 	splitOpen   *ui.Signal[bool]
 	treeVisible *ui.Signal[bool]
 	// libWidth is the play list's width: the grip drags it and the panel slides
-	// between zero and it.
+	// between zero and it. panelW is the width the shell shows now, grip
+	// included, and wallLock holds the wall at a fixed width while the window
+	// resizes for the slide (zero lets the wall take the room it has).
 	libWidth *ui.Signal[float32]
+	panelW   *ui.Signal[float32]
+	wallLock *ui.Signal[float32]
 	// libSel is the selected source row, bound by the rows' styles so selecting
 	// one never rebuilds the list.
 	libSel *ui.Signal[string]

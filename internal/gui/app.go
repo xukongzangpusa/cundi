@@ -171,10 +171,11 @@ func (a *App) workspaceView() {
 //
 // The panel and the wall are siblings, not a split: the play list's shell
 // carries the width that slides between zero and the panel's open width, so
-// the wall follows it every frame and the divider, its grip and the list stay
-// mounted throughout a show or hide.
+// the divider, its grip and the list stay mounted throughout a show or hide.
+// While the window resizes for the slide, wallLock holds the wall at the width
+// it had so the pictures keep their size.
 func (a *App) wallWithPanels() {
-	row := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill))
+	row := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
 	row.Children(func() {
 		a.playerWallColumn()
 		a.playListShell(row)
@@ -192,7 +193,15 @@ func (a *App) renderInfoDialogs() {
 // playerWallColumn gives the grid every pixel the play list does not take. The
 // control bar floats inside the page, so the column itself is one surface.
 func (a *App) playerWallColumn() {
-	ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+	ui.Box().Style(
+		s.Height(s.Fill),
+		s.Dynamic(func() s.Attr {
+			if w := a.wallLock.Get(); w > 0 {
+				return s.Of(s.Width(w), s.NoShrink(true))
+			}
+			return s.Of(s.Grow(1), s.MinWidth(0))
+		}),
+	).Children(func() {
 		a.playerPageView()
 	})
 }
@@ -346,6 +355,11 @@ func New(cfg conf.PlayerFile, log *slog.Logger, libs ...Library) *App {
 	a.syncPage()
 	a.theme.Set(a.effectiveMode())
 	a.libWidth.Set(a.lib.width)
+	if a.treeVisible.Peek() {
+		a.panelW.Set(a.lib.width + panelGripWidth)
+	} else {
+		a.panelW.Set(0)
+	}
 	return a
 }
 

@@ -136,6 +136,52 @@ func TestLibraryPanelCollapses(t *testing.T) {
 	shot(t, tt, "library-open")
 }
 
+// TestPanelWindowWidth: the window grows by the panel's pixels at the current
+// interface scale, so the wall beside it keeps its width, and it never folds
+// under the window's floor.
+func TestPanelWindowWidth(t *testing.T) {
+	const wall = 800
+	if got := panelWindowWidth(wall, 302, 1); got != 1102 {
+		t.Errorf("at 100%% the window is %d, want 1102", got)
+	}
+	if got := panelWindowWidth(wall, 302, 1.15); got != 1267 {
+		t.Errorf("at 115%% the window is %d, want 1267", got)
+	}
+	if got := panelWindowWidth(100, 0, 1); got != minWindowWidth {
+		t.Errorf("at the floor the window is %d, want %d", got, minWindowWidth)
+	}
+}
+
+// TestLibraryPanelSlideReverses: a toggle while the list is still travelling
+// turns it around from where it is instead of jumping.
+func TestLibraryPanelSlideReverses(t *testing.T) {
+	l := newLibraryApp(t)
+	l.reloadLibrary()
+	tt := ui.NewTester(l.View, 1280, 800)
+	tt.Frame()
+	open := l.libWidth.Peek() + panelGripWidth
+	if got := l.panelShownWidthNow(); got != open {
+		t.Fatalf("open width = %v, want %v", got, open)
+	}
+	l.toggleTreeVisible() // fold
+	tt.Advance(80 * time.Millisecond)
+	mid := l.panelW.Peek()
+	if mid <= 0 || mid >= open {
+		t.Fatalf("mid-fold width = %v, want between 0 and %v", mid, open)
+	}
+	l.toggleTreeVisible() // open again while still folding
+	if got := l.panelW.Peek(); got != mid {
+		t.Fatalf("reversal jumped from %v to %v", mid, got)
+	}
+	tt.Advance(300 * time.Millisecond)
+	if got := l.panelW.Peek(); got != open {
+		t.Fatalf("reversed slide ended at %v, want %v", got, open)
+	}
+	if tt.Animating() {
+		t.Error("slide still animating after it should have landed")
+	}
+}
+
 // TestLibraryPanelGripResizes drags the grip between the wall and the list: it
 // resizes the panel within its clamps, remembers the width, and a double click
 // puts it back at the default width without a slide.
