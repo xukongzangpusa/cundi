@@ -32,7 +32,7 @@ func (a *App) viewEntries() []menuEntry {
 	}
 	return append(items,
 		menuSep(),
-		iconOn(a.entry(T("library.playlist"), "", a.treeVisible, false, a.toggleTreeVisible), "list"),
+		iconOn(a.entry(T("library.playlist"), "", a.treeVisible.Peek(), false, a.toggleTreeVisible), "list"),
 	)
 }
 
@@ -60,7 +60,7 @@ func (a *App) toggleRemember() {
 	}
 	a.savePrefs()
 	a.refreshMenu()
-	a.invalidate()
+	a.refreshAll()
 }
 
 // resetDefaultView is the 回到默认 row: it restores the configured appearance,
@@ -102,13 +102,19 @@ func (a *App) applyDefaultView() {
 	a.lib.manageSize = pageSizeOption(d.PageSize)
 	a.lib.width = defaultTreeWidth
 	a.toolbarVisible = true
-	a.treeVisible = false
+	a.treeVisible.Set(false)
+	a.treeAnimOn.Set(false)
+	a.libWidth.Set(float32(defaultTreeWidth))
+	if a.patrolLeftSig != nil {
+		a.patrolLeftSig.Set(a.patrolLeft)
+	}
 	a.setPlayerSplit(defaultPlayerSplit)
 	// 回到默认 is the whole view, the window's size included: forgetting the
 	// remembered size is what makes the next start open at the default too.
 	a.resetWindowSize()
+	a.syncTheme()
 	a.refreshMenu()
-	a.invalidate()
+	a.refreshAll()
 }
 
 // resetWindowSize puts the window back to the size the build opens with, in the

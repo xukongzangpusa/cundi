@@ -54,14 +54,16 @@ func (a *App) openSourceEditorAt(id string, onPeer bool) {
 		}
 	}
 	st.editorOpen = true
-	a.invalidate()
+	a.touchDialogs()
+	a.touchLib()
 }
 
 func (a *App) closeSourceEditor() {
 	a.lib.editorOpen = false
 	a.lib.editorOnPeer = false
 	a.lib.editorErr = ""
-	a.invalidate()
+	a.touchDialogs()
+	a.touchLib()
 }
 
 // groupOfSource names the custom group a source belongs to, if any.
@@ -99,36 +101,35 @@ func (a *App) sourceEditorView() {
 				fieldLabel(T("common.name"))
 				a.dialogInput(&st.editorName, T("common.nameExample"), a.saveSourceEditor)
 				fieldLabel(T("import.streamUrls"))
-				a.dialogInput(&st.editorURL,
+				_, urlSig := a.dialogInputSig(&st.editorURL,
 					T("import.urlExample"), a.saveSourceEditor)
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if addr := strings.TrimSpace(st.editorURL); addr != "" {
-					if proto := pull.Detect(addr); proto != "" {
-						if pull.Supported(proto) {
-							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-								tag(protocolLabel(proto))
-								ui.Text(T("library.directPlay")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
-							})
-						} else {
-							// TODO(mygo 1.0): .TextColor(colors().warning) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Textf(T("library.saveOnly"), protocolLabel(proto)).
-								Style(style.FontSize(11), style.TextColor(colors().warning))
+				ui.DynamicOn(urlSig.Get, func(text string) {
+					addr := strings.TrimSpace(text)
+					if addr != "" {
+						if proto := pull.Detect(addr); proto != "" {
+							if pull.Supported(proto) {
+								ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+									tag(protocolLabel(proto))
+									ui.Text(T("library.directPlay")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+								})
+							} else {
+								ui.Textf(T("library.saveOnly"), protocolLabel(proto)).
+									Style(style.FontSize(11), style.TextColor(func() style.Color { return colors().warning }))
+							}
+						} else if isLocalAddress(addr) {
+							ui.Text(T("library.saveAsLocal")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 						}
-					} else if isLocalAddress(addr) {
-						ui.Text(T("library.saveAsLocal")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 					}
-				}
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if st.editorLocal != "" {
-					if strings.TrimSpace(st.editorURL) != st.editorLocal {
-						// TODO(mygo 1.0): .TextColor(colors().warning) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Text(T("library.localToStream")).
-							Style(style.FontSize(11), style.TextColor(colors().warning))
-					} else {
-						ui.Text(T("library.keepLocalHint")).
-							Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+					if st.editorLocal != "" {
+						if addr != st.editorLocal {
+							ui.Text(T("library.localToStream")).
+								Style(style.FontSize(11), style.TextColor(func() style.Color { return colors().warning }))
+						} else {
+							ui.Text(T("library.keepLocalHint")).
+								Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+						}
 					}
-				}
+				})
 				fieldLabel(T("library.group"))
 				options, ids := a.groupOptions()
 				selected := T("import.noGroup")
@@ -146,11 +147,9 @@ func (a *App) sourceEditorView() {
 						}
 					}
 				})
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if st.editorErr != "" {
-					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(st.editorErr).Style(style.FontSize(12), style.TextColor(colors().danger))
-				}
+				ui.Show(func() bool { return st.editorErr != "" }, func() {
+					ui.Text(func() string { return st.editorErr }).Style(style.FontSize(12), style.TextColor(func() style.Color { return colors().danger }))
+				})
 			})
 			dialogFooter(func() {
 				dialogButton(T("common.cancel"), a.closeSourceEditor)
@@ -185,9 +184,13 @@ func (a *App) saveSourceEditor() {
 	switch {
 	case name == "":
 		st.editorErr = T("err.needName")
+		a.touchDialogs()
+		a.touchLib()
 		return
 	case addr == "":
 		st.editorErr = T("err.needUrl")
+		a.touchDialogs()
+		a.touchLib()
 		return
 	}
 	src := data.MediaSource{
@@ -211,6 +214,8 @@ func (a *App) saveSourceEditor() {
 	}
 	if err != nil {
 		st.editorErr = message(err)
+		a.touchDialogs()
+		a.touchLib()
 		return
 	}
 	a.applyEditorGroup(src.ID)
@@ -218,6 +223,8 @@ func (a *App) saveSourceEditor() {
 	st.editorOnPeer = false
 	st.editorErr = ""
 	st.selected = src.ID
+	a.touchDialogs()
+	a.touchLib()
 	a.afterLibraryChange()
 	if created {
 		a.toast(T("library.addedPrefix") + name + T("frag.rq"))

@@ -37,8 +37,7 @@ type menuEntry struct {
 	children []menuEntry
 }
 
-// menuGroup is one top-level menu and its rows, built fresh every frame so the
-// ticks always match the wall.
+// menuGroup is one top-level menu and its rows.
 type menuGroup struct {
 	label string
 	items []menuEntry
@@ -64,16 +63,12 @@ func heading(label string) menuEntry { return menuEntry{label: label, heading: t
 
 func menuSep() menuEntry { return menuEntry{separator: true} }
 
-// refreshMenu is kept as the state-change hook: the view rebuilds the menus from
-// the current state each pass, so a repaint is all it takes.
-func (a *App) refreshMenu() { a.invalidate() }
+// refreshMenu rebuilds the menu bar's drop-down contents from the current
+// state: the ticks, labels and layout list are read when the drop-down builds.
+func (a *App) refreshMenu() { a.touchMenu() }
 
 // menuBar is the six menus the prototype shows.
 func (a *App) menuBar() []menuGroup {
-	// A closed menu bar keeps no nested list either.
-	if a.menuOpen < 0 {
-		a.subMenuFor, a.subMenuOpen = "", false
-	}
 	return []menuGroup{
 		{T("menu.media"), a.mediaEntries()},
 		{T("menu.play"), a.playEntries()},
@@ -87,8 +82,8 @@ func (a *App) menuBar() []menuGroup {
 // ---- drawn menu bar ----
 
 // menuBarView draws the 26px menu row and one drop-down anchored on the open
-// menu. Clicking the same label closes it; switching labels moves the drop-down,
-// because only the menu index is stored.
+// menu. The six buttons are made once; their active face and the drop-down
+// contents follow signals, so opening a menu never replaces its anchor.
 func (a *App) menuBarView() {
 	c := ui.Current()
 	groups := a.menuBar()
@@ -99,9 +94,8 @@ func (a *App) menuBarView() {
 	markInk := s.Palette.Text
 	bar := c.TitleBar().Peek()
 	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Background)).Children(func() {
-		// TODO(mygo 1.0): .Padding(bar.Right + 8) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(a.titleFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Row().Style(s.Height(26), s.Width(s.Fill), s.Padding(0, bar.Right+8, 0, bar.Left+10), s.Align(s.Center), s.Background(a.titleFill())).DragWindow().
+		ui.Row().Style(s.Height(26), s.Width(s.Fill), s.Padding(0, bar.Right+8, 0, bar.Left+10), s.Align(s.Center),
+			s.Background(func() s.Color { return a.titleFill() })).DragWindow().
 			Children(func() {
 				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 					// The mark rides dimmed beside the name: present, not competing.
@@ -110,30 +104,23 @@ func (a *App) menuBarView() {
 				})
 				ui.Spacer().DragWindow()
 			})
-		// TODO(mygo 1.0): .Padding(bar.Right + 8) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(s.Height(24), s.Width(s.Fill), s.Padding(0, bar.Right+8, 0, bar.Left+10), s.Gap(2), s.Align(s.Center)).Children(func() {
-			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for i, g := range groups {
 				i, g := i, g
-				active := a.menuOpen == i
 				open := a.menuPopSig(i)
-				if active && !open.Peek() {
-					// The popover was dismissed by a press outside or Escape.
-					a.menuOpen = -1
-					active = false
-				}
-				attrs := []s.Attr{s.Height(22), s.Padding(0, 10), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(colors().wash))}
-				if active {
-					attrs = append(attrs, s.Background(colors().wash))
-				}
-				labelInk := s.Palette.TextMuted
-				if active {
-					labelInk = s.Palette.Text
-				}
-				btn := ui.ButtonBase().Style(attrs...)
+				active := func() bool { return a.menuOpen.Get() == i }
+				btn := ui.ButtonBase().Style(
+					s.Height(22), s.Padding(0, 10), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(colors().wash)),
+					s.Dynamic(func() s.Attr {
+						if active() {
+							return s.Background(colors().wash)
+						}
+						return s.Attr{}
+					}))
 				btn = btn.OnClick(func() {
 					if open.Peek() {
-						a.menuOpen = -1
+						a.menuOpen.Set(-1)
 						open.Set(false)
 					} else {
 						for j, sig := range a.menuSigs {
@@ -141,20 +128,42 @@ func (a *App) menuBarView() {
 								sig.Set(false)
 							}
 						}
-						a.menuOpen = i
+						a.menuOpen.Set(i)
 						open.Set(true)
 					}
-					a.invalidate()
 				}).Children(func() {
-					ui.Text(g.label).Style(s.FontSize(12), s.TextColor(labelInk), s.Hover(s.TextColor(s.Palette.Text)))
-					if active {
+					ui.Text(g.label).Style(s.FontSize(12), s.Hover(s.TextColor(s.Palette.Text)),
+						s.Dynamic(func() s.Attr {
+							if active() {
+								return s.TextColor(s.Palette.Text)
+							}
+							return s.TextColor(s.Palette.TextMuted)
+						}))
+					ui.Show(active, func() {
 						ui.Box().Style(s.Position(s.Absolute), s.Left(7), s.Right(7), s.Bottom(1), s.Height(1.5), s.Radius(1), s.Background(s.Palette.
 							Accent.Alpha(0.8))).IgnoreInput(true)
+					})
+				})
+				// The drop-down's contents follow the menu revision: ticks and
+				// labels rebuild in place, the anchor stays put.
+				ui.PopoverBase(btn, open, popoverSurface(190, func() {
+					ui.DynamicOn(a.rev.menu.Get, func(int) {
+						a.menuDrop(a.menuBar()[i].items)
+					})
+				}))
+				// A popover dismissed by a press outside or Escape closes the menu
+				// index too, without replacing the button under the pointer.
+				ui.Watch(open.Get, func(on, prev bool) {
+					if !on && prev {
+						a.menuOpen.Update(func(cur int) int {
+							if cur == i {
+								return -1
+							}
+							return cur
+						})
+						a.subMenuOpen.Set(false)
 					}
 				})
-				ui.PopoverBase(btn, open, popoverSurface(190, func() {
-					a.menuDrop(g.items)
-				}))
 			}
 			ui.Spacer().DragWindow()
 		})
@@ -228,48 +237,48 @@ func (a *App) windowButtons() {
 	shell := ui.Box().Style(s.Position(s.Absolute), s.Right(8), s.Top(top))
 	shell.Children(func() {
 		ui.Row().Style(s.Gap(2)).Children(func() {
-			btn := func(name, tip string, danger, lit bool, fn func()) ui.Element {
+			btn := func(name, tip string, danger bool, fn func()) ui.Element {
 				bg := hover
 				if danger {
 					// Windows' own close red, so the one destructive control
-					// never takes the skin's accent — 朱漆 would otherwise
-					// paint "close" in the same pigment as everything it marks
-					// as chosen.
+					// never takes the skin's accent.
 					bg = s.Hex("#c42b1c")
 				}
 				e := ui.ButtonBase().Style(s.Width(31), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.Radius(radius), s.Cursor(s.CursorPointer), s.Hover(s.Background(bg)))
 				e = e.OnClick(fn).Children(func() {
-					ink := s.Palette.TextMuted
-					if lit {
-						ink = s.Palette.Text
-					}
-					icon(name, 13, ink)
+					icon(name, 13, s.Palette.TextMuted)
 				})
 				if tip != "" {
 					tipChip(e, tip)
 				}
 				return e
 			}
-			pinName := "pin"
-			if a.onTop {
-				pinName = "pinOn"
-			}
-			// A held pin states itself in the full ink, not the muted one.
-			btn(pinName, T("menu.alwaysOnTop"), false, a.onTop, a.toggleOnTop)
-			btn("winmin", T("win.minimize"), false, false, func() {
+			// The pin flips its glyph and its ink with 总在最前端, so the held
+			// state reads at a glance without a rebuild.
+			pin := ui.ButtonBase().Style(s.Width(31), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.Radius(radius), s.Cursor(s.CursorPointer), s.Hover(s.Background(hover))).
+				OnClick(a.toggleOnTop)
+			pin.Children(func() {
+				ui.Show(func() bool { return a.onTop.Get() }, func() {
+					icon("pinOn", 13, s.Palette.Text)
+				}, func() {
+					icon("pin", 13, s.Palette.TextMuted)
+				})
+			})
+			tipChip(pin, T("menu.alwaysOnTop"))
+			btn("winmin", T("win.minimize"), false, func() {
 				if a.win != nil {
 					a.win.Minimize()
 				}
 			})
-			btn("winmax", T("win.maximize"), false, false, func() {
+			btn("winmax", T("win.maximize"), false, func() {
 				if a.win != nil {
 					a.win.ToggleMaximize()
 				}
 			})
 			// 全屏 is the wall's own: it takes the OS window full screen and drops
 			// the chrome, which is the view an operator watches from.
-			btn("maximize", T("win.fullScreen"), false, false, a.toggleGridFullScreen)
-			btn("close", T("common.close"), true, false, func() {
+			btn("maximize", T("win.fullScreen"), false, a.toggleGridFullScreen)
+			btn("close", T("common.close"), true, func() {
 				if a.win != nil {
 					a.win.Close()
 				}
@@ -280,11 +289,11 @@ func (a *App) windowButtons() {
 
 // toggleOnTop pins the window above the others; the pin's chip names the switch.
 func (a *App) toggleOnTop() {
-	a.onTop = !a.onTop
+	on := !a.onTop.Peek()
+	a.onTop.Set(on)
 	if a.win != nil {
-		a.win.SetAlwaysOnTop(a.onTop)
+		a.win.SetAlwaysOnTop(on)
 	}
-	a.invalidate()
 }
 
 // menuDrop is one drop-down panel: headings, hairlines and rows with a tick,
@@ -325,32 +334,32 @@ func (a *App) menuItems(items []menuEntry, manageSub bool) {
 					if !in || !manageSub || it.disabled {
 						return
 					}
-					if parent && (a.subMenuFor != it.label || !a.subMenuOpen) {
-						a.subMenuFor, a.subMenuOpen = it.label, true
-						a.invalidateSoon()
-					} else if !parent && a.subMenuFor != "" {
-						a.subMenuFor, a.subMenuOpen = "", false
-						a.invalidateSoon()
+					if parent && (a.subMenuFor.Peek() != it.label || !a.subMenuOpen.Peek()) {
+						a.subMenuFor.Set(it.label)
+						a.subMenuOpen.Set(true)
+					} else if !parent && a.subMenuFor.Peek() != "" {
+						a.subMenuFor.Set("")
+						a.subMenuOpen.Set(false)
 					}
 				})
 				if !it.disabled {
 					if parent {
 						item = item.OnClick(func() {
-							a.subMenuFor, a.subMenuOpen = it.label, true
-							a.invalidate()
+							a.subMenuFor.Set(it.label)
+							a.subMenuOpen.Set(true)
 						})
 					} else {
 						fn := it.onClick
 						item = item.OnClick(func() {
-							a.menuOpen = -1
+							a.menuOpen.Set(-1)
 							for _, sig := range a.menuSigs {
 								sig.Set(false)
 							}
-							a.subMenuFor, a.subMenuOpen = "", false
+							a.subMenuFor.Set("")
+							a.subMenuOpen.Set(false)
 							if fn != nil {
 								fn()
 							}
-							a.invalidate()
 						})
 					}
 				}
@@ -376,12 +385,15 @@ func (a *App) menuItems(items []menuEntry, manageSub bool) {
 						}
 					})
 				})
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if parent && a.subMenuFor == it.label && a.subMenuOpen {
-					ui.PopoverBase(item, a.boolSig(&a.subMenuOpen), func(panel ui.Element) {
-						popoverSurface(150, func() { a.menuItems(it.children, false) })(panel)
-						panel.Style(s.MarginStart(2))
-					}, ui.Placement{Side: ui.SideRight, Align: s.Start, Offset: 2})
+				if parent {
+					ui.Show(func() bool {
+						return a.subMenuOpen.Get() && a.subMenuFor.Get() == it.label
+					}, func() {
+						ui.PopoverBase(item, a.subMenuOpen, func(panel ui.Element) {
+							popoverSurface(150, func() { a.menuItems(it.children, false) })(panel)
+							panel.Style(s.MarginStart(2))
+						}, ui.Placement{Side: ui.SideRight, Align: s.Start, Offset: 2})
+					})
 				}
 			}
 		}

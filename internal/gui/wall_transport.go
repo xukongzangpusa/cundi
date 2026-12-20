@@ -22,8 +22,7 @@ import (
 // look's own glass, lifted off the picture by a hairline and a soft shadow.
 // Row one carries the buttons, row two the clock and the track.
 func (a *App) dockShell(rows func()) {
-	// TODO(mygo 1.0): .Background(colors().glass) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Column().Style(style.Width(style.Fill), style.Gap(6), style.Padding(8, 12), style.Radius(12), style.Background(colors().glass), style.BorderWidth(1), style.BorderColor(style.Palette.
+	ui.Column().Style(style.Width(style.Fill), style.Gap(6), style.Padding(8, 12), style.Radius(12), style.Background(func() style.Color { return colors().glass }), style.BorderWidth(1), style.BorderColor(style.Palette.
 		Border), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 30, Spread: 0, Color: style.RGBA(0, 0, 0, 0.4)})).Children(rows)
 }
 
@@ -97,7 +96,7 @@ func (a *App) dockStop(i int, cell *playerCell) {
 		cell.state == cellReconnecting || (cell.local && cell.video != nil)
 	a.dockButton("stop", T("wall.stopThisCell"), 0, colors().stageMuted, !on, func() {
 		a.stopPlayerCell(i)
-		a.invalidate()
+		a.playerChanged()
 	})
 }
 
@@ -116,85 +115,87 @@ func (a *App) toolbarTransport() {
 	a.transportWidth = w
 	compact := w < 820
 	ui.Row().Style(style.Height(34), style.Width(style.Fill), style.Padding(0, 10), style.Gap(6), style.Align(style.Center)).Children(func() {
-		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switch {
 		case cell.local && cell.video != nil && cell.stream != nil:
 			vp := cell.video
-			pos, total := a.localPosition(cell), ui.Untrack(vp.Duration)
 			step, stepSec := a.seekStep(), a.seekStepSeconds()
 			if !compact {
 				a.dockButton("skipback", fmt.Sprintf(T("player.rewindSecs"), stepSec), 1,
 					p.stageInk, false, func() { a.seekLocalCell(i, a.localSeekBase(cell)-step) })
 			}
-			name, tip := "play", T("common.play")
-			if vp.Playing() {
-				name, tip = "pause", T("player.pause")
-			}
-			a.dockButton(name, tip, 2, p.stageInk, false, func() { a.toggleLocalPause(cell) })
+			a.pauseDockButton(cell)
 			if !compact {
 				a.dockButton("skipfwd", fmt.Sprintf(T("player.forwardSecs"), stepSec), 1,
 					p.stageInk, false, func() { a.seekLocalCell(i, a.localSeekBase(cell)+step) })
 			}
-			// TODO(mygo 1.0): .TextColor(p.stageInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(mediaClock(pos)).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.stageInk), style.SingleLine(true))
-			if total.Seconds() > 1 {
-				a.localSeekBar(i, cell, total, pos)
-			} else {
-				// TODO(mygo 1.0): .Background(p.track) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(p.track))
-			}
-			// TODO(mygo 1.0): .TextColor(p.stageMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(mediaClock(total)).Style(style.FontSize(11), style.TextColor(p.stageMuted), style.SingleLine(true))
-			loopInk := p.stageMuted
-			if cell.loop {
-				loopInk = style.Palette.Accent
-			}
-			a.dockButton("refresh", T("player.loop"), 0, loopInk, false, func() {
-				cell.loop = !cell.loop
-				a.invalidate()
+			ui.Text(func() string { return mediaClock(a.localPosition(cell)) }).
+				Style(style.FontSize(11), style.FontWeight(600), style.TextColor(func() style.Color { return colors().stageInk }), style.SingleLine(true))
+			ui.Show(func() bool { return vp.Duration().Seconds() > 1 }, func() {
+				a.localSeekBar(i, cell)
+			}, func() {
+				ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(func() style.Color { return colors().track }))
 			})
+			ui.Text(func() string { return mediaClock(vp.Duration()) }).
+				Style(style.FontSize(11), style.TextColor(func() style.Color { return colors().stageMuted }), style.SingleLine(true))
+			a.loopDockButton(i, cell)
 			a.dockStop(i, cell)
 		case !cell.local && cell.video != nil && cell.state == cellPlaying:
 			vp := cell.video
-			// TODO(mygo 1.0): .TextColor(p.stageInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(mediaClock(ui.Untrack(vp.Position))).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.stageInk), style.SingleLine(true))
-			// TODO(mygo 1.0): .Background(p.track) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(p.track)).Children(func() {
-				// TODO(mygo 1.0): .Background(p.success) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Style(style.Width(style.Fill), style.Height(3), style.Radius(2), style.Background(p.success))
+			ui.Text(func() string { return mediaClock(vp.Position()) }).
+				Style(style.FontSize(11), style.FontWeight(600), style.TextColor(func() style.Color { return colors().stageInk }), style.SingleLine(true))
+			ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(func() style.Color { return colors().track })).Children(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Height(3), style.Radius(2), style.Background(func() style.Color { return colors().success }))
 			})
 			ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
-				dot(p.success, 5)
+				ui.Box().Style(style.Width(5), style.Height(5), style.Radius(999), style.Background(func() style.Color { return colors().success }))
 				if !compact {
-					// TODO(mygo 1.0): .TextColor(p.stageMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(T("wall.live")).Style(style.FontSize(11), style.TextColor(p.stageMuted), style.SingleLine(true))
+					ui.Text(T("wall.live")).Style(style.FontSize(11), style.TextColor(func() style.Color { return colors().stageMuted }), style.SingleLine(true))
 				}
 			})
 			a.dockButton("camera", T("wall.snapshotHint"), 0, p.stageMuted, cell.stream == nil,
 				func() { a.captureCell(i) })
 			a.dockStop(i, cell)
 		default:
-			status := T("state.notPlaying")
-			switch cell.state {
-			case cellLoading:
-				status = T("state.pulling")
-			case cellReconnecting:
-				status = T("state.reconnecting")
-			case cellError:
-				status = T("state.playFailed")
-			}
+			status, _ := focusStatus(cell, p)
 			a.dockButton("play", T("wall.start"), 2, p.stageInk,
 				strings.TrimSpace(cell.addr) == "", func() { a.playPlayerCell(i) })
 			if !compact {
-				// TODO(mygo 1.0): .TextColor(p.stageMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(status).Style(style.FontSize(11), style.TextColor(p.stageMuted), style.SingleLine(true))
+				ui.Text(status).Style(style.FontSize(11), style.TextColor(func() style.Color { return colors().stageMuted }), style.SingleLine(true))
 			}
-			// TODO(mygo 1.0): .Background(p.track) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(p.track))
+			ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(func() style.Color { return colors().track }))
 			a.dockStop(i, cell)
 		}
 		// The sound always closes the row: the timeline owns the left.
 		a.dockVolume(i, cell, compact)
+	})
+}
+
+// pauseDockButton is the play/pause key of a local file, following the player.
+func (a *App) pauseDockButton(cell *playerCell) {
+	vp := cell.video
+	if vp == nil {
+		return
+	}
+	ui.DynamicOn(func() bool { return vp.IsPlaying() }, func(playing bool) {
+		name, tip := "play", T("common.play")
+		if playing {
+			name, tip = "pause", T("player.pause")
+		}
+		a.dockButton(name, tip, 2, colors().stageInk, false, func() { a.toggleLocalPause(cell) })
+	})
+}
+
+// loopDockButton is the loop switch of a local file, tinted while on.
+func (a *App) loopDockButton(i int, cell *playerCell) {
+	ui.DynamicOn(func() bool { a.rev.transport.Get(); return cell.loop }, func(on bool) {
+		ink := colors().stageMuted
+		if on {
+			ink = style.Palette.Accent
+		}
+		a.dockButton("refresh", T("player.loop"), 0, ink, false, func() {
+			cell.loop = !cell.loop
+			a.touchTransport()
+		})
 	})
 }
 
@@ -219,17 +220,14 @@ func (a *App) liveTransport(i int) {
 			})
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.stageInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(mediaClock(ui.Untrack(vp.Position))).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.stageInk), style.SingleLine(true))
-			// TODO(mygo 1.0): .Background(p.track) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(p.track)).Children(func() {
-				// TODO(mygo 1.0): .Background(p.success) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Style(style.Width(style.Fill), style.Height(3), style.Radius(2), style.Background(p.success))
+			ui.Text(func() string { return mediaClock(vp.Position()) }).
+				Style(style.FontSize(11), style.FontWeight(600), style.TextColor(func() style.Color { return colors().stageInk }), style.SingleLine(true))
+			ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(func() style.Color { return colors().track })).Children(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Height(3), style.Radius(2), style.Background(func() style.Color { return colors().success }))
 			})
 			ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
-				dot(p.success, 5)
-				// TODO(mygo 1.0): .TextColor(p.stageMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(T("wall.live")).Style(style.FontSize(11), style.TextColor(p.stageMuted), style.SingleLine(true))
+				ui.Box().Style(style.Width(5), style.Height(5), style.Radius(999), style.Background(func() style.Color { return colors().success }))
+				ui.Text(T("wall.live")).Style(style.FontSize(11), style.TextColor(func() style.Color { return colors().stageMuted }), style.SingleLine(true))
 			})
 		})
 	})
@@ -242,15 +240,7 @@ func (a *App) liveTransport(i int) {
 func (a *App) idleTransport(i int) {
 	cell := &a.playerPage.cells[i]
 	p := colors()
-	status, ink := T("state.notPlaying"), p.stageMuted
-	switch cell.state {
-	case cellLoading:
-		status, ink = T("state.pulling"), p.stageWarning
-	case cellReconnecting:
-		status, ink = T("state.reconnecting"), p.stageWarning
-	case cellError:
-		status, ink = T("state.playFailed"), p.stageDanger
-	}
+	status, _ := focusStatus(cell, p)
 	compact := a.dockCompact()
 	tip := T("wall.start")
 	if cell.state == cellError {
@@ -267,14 +257,12 @@ func (a *App) idleTransport(i int) {
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				_, ink := focusStatus(cell, p)
 				dot(ink, 6)
-				// TODO(mygo 1.0): .TextColor(p.stageMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(status).Style(style.FontSize(11), style.TextColor(p.stageMuted), style.SingleLine(true))
+				ui.Text(status).Style(style.FontSize(11), style.TextColor(func() style.Color { return colors().stageMuted }), style.SingleLine(true))
 			})
-			// TODO(mygo 1.0): .Background(p.track) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(p.track))
-			// TODO(mygo 1.0): .TextColor(p.stageMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(mediaClock(0)).Style(style.FontSize(11), style.TextColor(p.stageMuted), style.SingleLine(true))
+			ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(func() style.Color { return colors().track }))
+			ui.Text(mediaClock(0)).Style(style.FontSize(11), style.TextColor(func() style.Color { return colors().stageMuted }), style.SingleLine(true))
 		})
 	})
 }
@@ -289,9 +277,6 @@ func (a *App) localTransport(i int) {
 		return
 	}
 	p := colors()
-	pos := a.localPosition(cell)
-	total := ui.Untrack(vp.Duration)
-	playing := ui.Untrack(vp.Playing)
 	step := a.seekStep()
 	stepSec := a.seekStepSeconds()
 	compact := a.dockCompact()
@@ -304,11 +289,7 @@ func (a *App) localTransport(i int) {
 					a.dockButton("skipback", fmt.Sprintf(T("player.rewindSecs"), stepSec), 1, p.stageInk, false,
 						func() { a.seekLocalCell(i, a.localSeekBase(cell)-step) })
 				}
-				name, tip := "play", T("common.play")
-				if playing {
-					name, tip = "pause", T("player.pause")
-				}
-				a.dockButton(name, tip, 2, p.stageInk, false, func() { a.toggleLocalPause(cell) })
+				a.pauseDockButton(cell)
 				if !compact {
 					a.dockButton("skipfwd", fmt.Sprintf(T("player.forwardSecs"), stepSec), 1, p.stageInk, false,
 						func() { a.seekLocalCell(i, a.localSeekBase(cell)+step) })
@@ -316,30 +297,21 @@ func (a *App) localTransport(i int) {
 			})
 			ui.Spacer()
 			ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
-				loopInk := p.stageMuted
-				if cell.loop {
-					loopInk = style.Palette.Accent
-				}
-				a.dockButton("refresh", T("player.loop"), 0, loopInk, false, func() {
-					cell.loop = !cell.loop
-					a.invalidate()
-				})
+				a.loopDockButton(i, cell)
 				a.dockStop(i, cell)
 			})
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.stageInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(mediaClock(pos)).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.stageInk), style.SingleLine(true)).Tooltip(T("player.timeHint"))
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if total.Seconds() > 1 {
-				a.localSeekBar(i, cell, total, pos)
-			} else {
+			ui.Text(func() string { return mediaClock(a.localPosition(cell)) }).
+				Style(style.FontSize(11), style.FontWeight(600), style.TextColor(func() style.Color { return colors().stageInk }), style.SingleLine(true)).Tooltip(T("player.timeHint"))
+			ui.Show(func() bool { return vp.Duration().Seconds() > 1 }, func() {
+				a.localSeekBar(i, cell)
+			}, func() {
 				// A container without a length has no bar to drag: show the track.
-				// TODO(mygo 1.0): .Background(p.track) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(p.track))
-			}
-			// TODO(mygo 1.0): .TextColor(p.stageMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(mediaClock(total)).Style(style.FontSize(11), style.TextColor(p.stageMuted), style.SingleLine(true))
+				ui.Box().Style(style.Grow(1), style.Height(3), style.Radius(2), style.Background(func() style.Color { return colors().track }))
+			})
+			ui.Text(func() string { return mediaClock(vp.Duration()) }).
+				Style(style.FontSize(11), style.TextColor(func() style.Color { return colors().stageMuted }), style.SingleLine(true))
 		})
 	})
 }
@@ -358,35 +330,25 @@ const (
 
 // volumePill draws the Up/Down feedback on the window that owns the sound: the
 // speaker and its level in the picture's top-left corner, where the sound badge
-// already lives. It reports whether it drew, so the plain badge steps aside for
-// that moment. No window number rides along — the picture is its own label.
-func (a *App) volumePill(i int) bool {
-	if a.volHUDAt.IsZero() || a.volHUDCell != i {
-		return false
-	}
-	elapsed := time.Since(a.volHUDAt)
-	alpha := float32(1)
-	switch {
-	case elapsed >= volHUDFor+volHUDFadeFor:
-		return false
-	case elapsed > volHUDFor:
-		alpha = 1 - float32(elapsed-volHUDFor)/float32(volHUDFadeFor)
-		// Keep the frames coming while the pill is on its way out.
-		a.wakeAfter(16 * time.Millisecond)
-	default:
-		// The fade must start on time even if the picture stops repainting.
-		a.wakeAfter(volHUDFor - elapsed)
-	}
-	p := colors()
-	// TODO(mygo 1.0): .Background(p.glass) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Box().Style(style.Position(style.Absolute), style.Left(8), style.Top(8), style.Height(22), style.Padding(0, 9), style.Align(style.Center), style.Justify(style.Center), style.Radius(11), style.Background(p.glass), style.Opacity(alpha)).IgnoreInput(true).Children(func() {
-		ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
-			icon("volume", 12, p.stageSuccess)
-			// TODO(mygo 1.0): .TextColor(p.stageInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Textf("%d%%", a.volHUDLevel).Style(style.FontSize(11), style.TextColor(p.stageInk), style.SingleLine(true))
+// already lives.
+func (a *App) volumePill(i int) {
+	ui.Show(func() bool {
+		h := a.volHUD.Get()
+		return h.cell == i && h.alpha > 0.01
+	}, func() {
+		p := colors()
+		ui.Box().Style(style.Position(style.Absolute), style.Left(8), style.Top(8), style.Height(22), style.Padding(0, 9), style.Align(style.Center), style.Justify(style.Center), style.Radius(11),
+			style.Background(func() style.Color { return colors().glass }),
+			style.Opacity(func() float32 { return a.volHUD.Get().alpha })).IgnoreInput(true).Children(func() {
+			ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+				icon("volume", 12, p.stageSuccess)
+				ui.Text(func() string {
+					h := a.volHUD.Get()
+					return fmt.Sprintf("%d%%", h.level)
+				}).Style(style.FontSize(11), style.TextColor(func() style.Color { return colors().stageInk }), style.SingleLine(true))
+			})
 		})
 	})
-	return true
 }
 
 // stepVolume moves the selected window's level by delta percent and shows it on
@@ -412,8 +374,8 @@ func (a *App) stepVolume(delta int) {
 		return
 	}
 	a.setCellVolume(i, next)
-	a.volHUDAt, a.volHUDCell, a.volHUDLevel = time.Now(), i, next
-	a.invalidate()
+	a.volHUD.Set(volHUDState{cell: i, level: next, alpha: 1, at: time.Now().UnixNano()})
+	a.after("volhud", volHUDFor, a.tickVolHUD)
 }
 
 // volumeKeysActive reports whether Up and Down drive the selected window's level
@@ -470,7 +432,6 @@ func (a *App) setCellVolume(i, percent int) {
 	if sig := a.volSigs[cell]; sig != nil {
 		sig.Set(percent)
 	}
-	a.invalidate()
 }
 
 // volumeSlider is the transport's level control for the selected window: press
@@ -604,7 +565,7 @@ func (a *App) seekBarKnobFrac(i int, cell *playerCell, width float32, total, pos
 // The pointer state lives in the app, and the bar draws from it and follows a
 // signal: dragging repaints in place instead of rebuilding the tree, which
 // would replace the pressed bar and end the drag.
-func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
+func (a *App) localSeekBar(i int, cell *playerCell) {
 	c := ui.Current()
 	p := colors()
 	t := ui.Untrack(c.Theme)
@@ -638,13 +599,13 @@ func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
 				a.seekHover, a.seekX, a.seekDown, a.seekCell, a.seekW = true, ev.X, true, i, w
 				if w > seekInset*2 {
 					cell.seekDrag = true
-					cell.seekTo, cell.seekSet = seekBarProbe(ev.X, w, total), true
+					cell.seekTo, cell.seekSet = seekBarProbe(ev.X, w, cellDuration(cell)), true
 				}
 				a.bumpSeek()
 			case ui.PointerMove:
 				a.seekX = ev.X
 				if a.seekDown && a.seekCell == i && w > seekInset*2 {
-					cell.seekTo, cell.seekSet = seekBarProbe(ev.X, w, total), true
+					cell.seekTo, cell.seekSet = seekBarProbe(ev.X, w, cellDuration(cell)), true
 				}
 				a.bumpSeek()
 			case ui.PointerRelease, ui.PointerCancel:
@@ -655,7 +616,7 @@ func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
 				a.seekX = ev.X
 				probe, seek := time.Duration(0), false
 				if w > seekInset*2 {
-					probe, seek = seekBarProbe(ev.X, w, total), true
+					probe, seek = seekBarProbe(ev.X, w, cellDuration(cell)), true
 					cell.seekTo, cell.seekSet = probe, true
 				}
 				cell.seekDrag = false
@@ -676,6 +637,8 @@ func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
 		if w <= 0 {
 			return
 		}
+		pos := a.localPosition(cell)
+		total := cellDuration(cell)
 		shown := pos
 		if cell.seekSet {
 			shown = cell.seekTo
@@ -729,7 +692,7 @@ func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
 			ui.Box().Style(style.Position(style.Absolute),
 				style.Left(func() float32 {
 					sig.Get()
-					knobX := seekInset + (width-seekInset*2)*float32(a.seekBarKnobFrac(i, cell, width, total, pos))
+					knobX := seekInset + (width-seekInset*2)*float32(a.seekBarKnobFrac(i, cell, width, cellDuration(cell), a.localPosition(cell)))
 					lx := knobX - seekPillW/2
 					if lx < 0 {
 						lx = 0
@@ -745,15 +708,26 @@ func (a *App) localSeekBar(i int, cell *playerCell, total, pos time.Duration) {
 				Children(func() {
 					ui.Text(func() string {
 						sig.Get()
-						return mediaClock(seekBarProbe(a.seekX, width, total))
+						return mediaClock(seekBarProbe(a.seekX, width, cellDuration(cell)))
 					}).Style(style.FontSize(11), style.TextColor(ink))
 				})
 		})
 	})
 	ui.Effect(func() {
 		sig.Get()
+		if cell.video != nil {
+			cell.video.Position()
+		}
 		bar.Repaint()
 	})
+}
+
+// cellDuration is the cell player's length, zero when unknown.
+func cellDuration(cell *playerCell) time.Duration {
+	if cell.video == nil {
+		return 0
+	}
+	return cell.video.Duration()
 }
 
 // mediaClock formats a position as mm:ss, or h:mm:ss for a long film.
@@ -780,14 +754,16 @@ func (a *App) selectPlayerCell(i int) {
 	}
 	if st.active == i && st.audioFocus == i {
 		a.syncPlaylistSelection(i)
-		a.invalidate()
+		a.playerChanged()
+		a.touchLib()
 		return
 	}
 	st.active = i
 	st.audioFocus = i
 	a.syncPlaylistSelection(i)
 	a.playerFocusAudio()
-	a.invalidate()
+	a.playerChanged()
+	a.touchLib()
 }
 
 // syncPlaylistSelection mirrors the selected window onto the media panel, so
@@ -844,7 +820,7 @@ func (a *App) togglePlayerCellAudio(i int) {
 		st.audioFocus = i
 	}
 	a.playerFocusAudio()
-	a.invalidate()
+	a.playerChanged()
 	a.refreshMenu()
 }
 
@@ -864,7 +840,8 @@ func (a *App) applyPlayerAudio() {
 		a.toast(T("msg.audioOutOff"))
 	}
 	a.refreshMenu()
-	a.invalidate()
+	a.playerChanged()
+	a.touchWall()
 }
 
 // syncPlayerCellAudio brings one cell's audio chain in line with what it should
@@ -918,7 +895,7 @@ func (a *App) syncPlayerCellAudio(cell *playerCell) {
 				if err != nil {
 					cell.audio = false
 					a.toast(T("err.audioDeviceOpen") + message(err))
-					a.invalidate()
+					a.playerChanged()
 					a.refreshMenu()
 					return
 				}
@@ -939,7 +916,7 @@ func (a *App) syncPlayerCellAudio(cell *playerCell) {
 					cell.audio = false
 					a.toast(T("msg.noAudioPictureOnly"))
 				}
-				a.invalidate()
+				a.playerChanged()
 				a.refreshMenu()
 			})
 		}()
@@ -952,5 +929,6 @@ func (a *App) syncPlayerCellAudio(cell *playerCell) {
 		}
 		cell.audio = false
 		a.toast(T("msg.noAudioPictureOnly"))
+		a.playerChanged()
 	}
 }

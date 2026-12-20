@@ -129,8 +129,8 @@ func TestApplyImportCounts(t *testing.T) {
 		t.Fatalf("import dialog stayed open: %q", st.importErr)
 	}
 	want := "1 本地 / 2 流 / 跳过 2 重复 / 0 行未用"
-	if !strings.Contains(l.toastText, want) {
-		t.Fatalf("toast = %q, want %q", l.toastText, want)
+	if !strings.Contains(l.toastText.Peek(), want) {
+		t.Fatalf("toast = %q, want %q", l.toastText.Peek(), want)
 	}
 	rows, err := l.sources.List(context.Background(), data.SourceQuery{})
 	if err != nil {
@@ -315,7 +315,7 @@ func TestImportDialogRenders(t *testing.T) {
 	l.closeImport()
 	l.openImportFiles(-1)
 	l.lib.importFiles = []string{`C:\videos\a.mp4`}
-	l.invalidate()
+	l.refreshAll()
 	tt.Frame()
 	for _, want := range []string{"打开多个文件", "已选 1 个文件", "a.mp4", "选择文件"} {
 		if !tt.HasText(want) {

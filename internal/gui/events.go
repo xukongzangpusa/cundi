@@ -90,6 +90,11 @@ func (a *App) addEvent(level eventLevel, cell int, text string) {
 	if cell >= 0 {
 		a.cellLog(cell, level, text)
 	}
+	// 流信息's 事件 tab follows the ring as it grows; other pages never show
+	// it, so there is nothing to wake.
+	if a.rev.events != nil && a.streamInfo.open && a.streamInfo.tab == infoTabEvents {
+		a.touchEvents()
+	}
 }
 
 // cellLog appends to one window's ring, dropping the oldest line past the cap.
@@ -109,7 +114,7 @@ func (a *App) cellLog(cell int, level eventLevel, text string) {
 func (a *App) clearEvents() {
 	a.events = nil
 	a.toast(T("msg.eventsCleared"))
-	a.invalidate()
+	a.touchEvents()
 }
 
 // stateLabel is the prototype's state vocabulary, aligned with the real machine:
@@ -138,21 +143,20 @@ func (a *App) cellName(i int) string {
 }
 
 func (a *App) eventRow(e wallEvent) {
-	p := colors()
-	var ink style.Color
-	switch e.Level {
-	case eventError:
-		ink = p.danger
-	case eventWarn:
-		ink = p.warning
-	default:
-		ink = p.success
+	ink := func() style.Color {
+		p := colors()
+		switch e.Level {
+		case eventError:
+			return p.danger
+		case eventWarn:
+			return p.warning
+		default:
+			return p.success
+		}
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Padding(3, 5), style.Gap(6), style.Radius(6), style.Align(style.Start), style.Cursor(style.CursorPointer)).Tooltip(e.Text).
 		OnClick(func() { a.jumpToEvent(e) }).Children(func() {
-		// TODO(mygo 1.0): .TextColor(p.placeholder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Text(e.Clock).Style(style.FontSize(11), style.TextColor(p.placeholder))
-		// TODO(mygo 1.0): .Background(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(e.Clock).Style(style.FontSize(11), style.TextColor(func() style.Color { return colors().placeholder }))
 		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(999), style.Background(ink), style.Padding(0))
 		// Grow plus MinWidth(0) is what lets the text shrink below its natural
 		// width and take a second line instead of being clipped by the panel.
@@ -173,11 +177,11 @@ func (a *App) jumpToEvent(e wallEvent) {
 		return
 	}
 	a.selectPlayerCell(e.Cell)
-	a.flashCell = e.Cell
-	a.flashUntil = time.Now().Add(1500 * time.Millisecond)
+	a.flashCellFor(e.Cell, 1500*time.Millisecond)
 	// The events live in 流信息, a peer window of the player. Clicking an entry
 	// must not raise the player over the inspector the operator is reading.
-	a.invalidate()
+	a.touchEvents()
+	a.touchPlayer()
 }
 
 // eventText prefixes a window's name to an event line, e.g. 窗口 3 · 大堂：连接中断.

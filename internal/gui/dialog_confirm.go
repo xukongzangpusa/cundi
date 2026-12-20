@@ -35,7 +35,8 @@ func (a *App) askDeleteSourceAt(id string, onPeer bool) {
 	a.lib.confirmKind = "source"
 	a.lib.confirmID = id
 	a.lib.confirmName = name
-	a.invalidate()
+	a.touchDialogs()
+	a.touchLib()
 }
 
 func (a *App) askDeleteGroup(id string) {
@@ -57,7 +58,8 @@ func (a *App) askDeleteGroupAt(id string, onPeer bool) {
 	a.lib.confirmKind = "group"
 	a.lib.confirmID = id
 	a.lib.confirmName = name
-	a.invalidate()
+	a.touchDialogs()
+	a.touchLib()
 }
 
 // renderConfirm draws the confirmation in the main window; the manager draws its
@@ -90,8 +92,7 @@ func (a *App) confirmView(onPeer bool) {
 		ui.Column().Children(func() {
 			dialogHeader(title, "", 400, closeConfirm)
 			ui.Row().Style(s.Padding(16), s.Gap(12), s.Align(s.Start)).Children(func() {
-				// TODO(mygo 1.0): .Background(p.dangerBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Style(s.Width(36), s.Height(36), s.Radius(999), s.Background(p.dangerBg), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(36), s.Height(36), s.Radius(999), s.Background(func() s.Color { return colors().dangerBg }), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					icon("trash", 16, p.danger)
 				})
 				ui.Text(msg).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.Grow(1))
@@ -110,13 +111,16 @@ func (a *App) closeConfirm() {
 	st.confirmOpen = false
 	st.confirmOnPeer = false
 	st.confirmID, st.confirmName, st.confirmKind = "", "", ""
-	a.invalidate()
+	a.touchDialogs()
+	a.touchLib()
 }
 
 func (a *App) confirmDelete() {
 	st := &a.lib
 	st.confirmOpen = false
 	st.confirmOnPeer = false
+	a.touchDialogs()
+	a.touchLib()
 	id, name := st.confirmID, st.confirmName
 	switch st.confirmKind {
 	case "source":
@@ -165,7 +169,7 @@ func (a *App) confirmDelete() {
 		}
 		a.refreshLayouts()
 		a.refreshMenu()
-		a.invalidate()
+		a.touchDialogs()
 		a.toast(T("layouts.deletedPrefix") + name + T("frag.rq"))
 	}
 }

@@ -163,6 +163,7 @@ func (a *App) openPlayerCell(i int) {
 	cell.resumeOnRestore = false
 	seq := cell.seq
 	cell.state, cell.err = cellLoading, nil
+	a.ensurePlayWatch()
 	a.cellLog(i, eventInfo, T("msg.connectingPrefix")+raw)
 	timeout := a.cfg.Player.Timeout.D()
 	wantAudio := a.playerPage.audioOn && cell.audio
@@ -183,7 +184,7 @@ func (a *App) openPlayerCell(i int) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	// Stopping the cell cancels this attempt instead of waiting out its timeout.
 	cell.cancel = cancel
-	a.invalidate()
+	a.playerChanged()
 	go func() {
 		defer crash.Recover("gui.openStream")
 		defer cancel()
@@ -338,7 +339,8 @@ func (a *App) openPlayerCell(i int) {
 			if a.minimizePaused {
 				a.pauseCellForMinimize(cell)
 			}
-			a.invalidate()
+			a.ensurePlayWatch()
+			a.playerChanged()
 		})
 	}()
 }
@@ -371,7 +373,7 @@ func (a *App) playerCellFailed(i int, err error) {
 			cell.audio = a.playerPage.audioFocus == i
 			a.cellLog(i, eventInfo, T("msg.loopRestart"))
 			a.openPlayerCell(i)
-			a.invalidate()
+			a.playerChanged()
 			return
 		}
 		cell.state, cell.err = cellEmpty, nil
@@ -382,7 +384,7 @@ func (a *App) playerCellFailed(i int, err error) {
 		a.stopCellRecordingQuiet(i)
 		a.cellLog(i, eventInfo, T("msg.localEnded"))
 		a.toast(a.cellName(i) + T("frag.localEndedSuffix"))
-		a.invalidate()
+		a.playerChanged()
 		return
 	}
 	// A local file cannot heal by waiting: a missing file, a codec this build
@@ -400,7 +402,7 @@ func (a *App) playerCellFailed(i int, err error) {
 			a.cellLog(i, eventError, T("err.pullFailed")+message(err))
 			a.addEvent(eventError, i, a.eventText(i, S("err.pullFailedArg", message(err))))
 		}
-		a.invalidate()
+		a.playerChanged()
 		return
 	}
 	// The backoff is cleared on the next successful open, and only when this
@@ -422,7 +424,7 @@ func (a *App) playerCellFailed(i int, err error) {
 			a.openPlayerCell(i)
 		})
 	})
-	a.invalidate()
+	a.playerChanged()
 }
 
 // releasePlayerCell detaches a cell's player, stream and device on the main
@@ -505,7 +507,8 @@ func (a *App) clearPlayerCell(i int) {
 	cell.local = false
 	cell.audio = false
 	a.persistWallSlots()
-	a.invalidate()
+	a.playerChanged()
+	a.touchLib()
 }
 
 // stopPlayerCells releases every cell; leaving the page and quitting call it.
@@ -527,7 +530,7 @@ func (a *App) pauseForMinimize() {
 			cell.sink.SetMuted(true)
 		}
 	}
-	a.invalidate()
+	a.playerChanged()
 }
 
 func (a *App) pauseCellForMinimize(cell *playerCell) {
@@ -561,7 +564,7 @@ func (a *App) resumeAfterMinimize() {
 			cell.sink.SetMuted(cell.local && cell.paused)
 		}
 	}
-	a.invalidate()
+	a.playerChanged()
 }
 
 // ---- local playback: transport, seeking and the remembered place ----
@@ -608,7 +611,7 @@ func (a *App) setSeekStep(sec int) {
 	}
 	a.seekSeconds = sec
 	a.savePrefs()
-	a.invalidate()
+	a.touchTransport()
 }
 
 // localSeekBase is where a relative seek starts: the target already pending, so
@@ -634,7 +637,8 @@ func (a *App) seekLocalBy(i int, delta time.Duration) bool {
 	// The steps run from the keyboard most of the time: bring the bar up so the
 	// jump is visible, then let it fade on its own.
 	a.chromeShownAt = time.Now()
-	a.invalidate()
+	a.after("wall-idle", wallIdle, a.updateChrome)
+	a.updateChrome()
 	return true
 }
 
@@ -729,11 +733,6 @@ func (a *App) playWatchTick(c *ui.Context) {
 			} else if ui.Untrack(cell.video.Ended) {
 				a.playerCellFailed(i, errStreamEnded)
 			}
-		}
-		// The transport's clock and progress line move while the bar is on
-		// screen; redraw at a calm pace and never while the chrome is hidden.
-		if a.watchTicks%2 == 0 && a.chromeAlpha > 0.01 && (a.localPlaying() || active) {
-			a.invalidate()
 		}
 		a.watchTicks++
 		if active || a.playerDecoding(-1) > 0 {
@@ -844,7 +843,7 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 	timeout := a.cfg.Player.Timeout.D()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	cell.cancel = cancel
-	a.invalidate()
+	a.playerChanged()
 	go func() {
 		defer crash.Recover("gui.openLocalSeek")
 		defer cancel()
@@ -884,7 +883,7 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 					// target so the bar follows it again.
 					cell.seekSet, cell.seekDrag = false, false
 					a.toast(T("err.seekFailed") + message(err))
-					a.invalidate()
+					a.playerChanged()
 				}
 			})
 			return
@@ -898,7 +897,7 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 			if verr != nil {
 				go func() { _ = s.Close() }()
 				a.toast(T("err.seekFailed") + message(verr))
-				a.invalidate()
+				a.playerChanged()
 				return
 			}
 			cell.stream, cell.video, cell.sink = s, vp, nil
@@ -943,7 +942,8 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 			if a.minimizePaused {
 				a.pauseCellForMinimize(cell)
 			}
-			a.invalidate()
+			a.ensurePlayWatch()
+			a.playerChanged()
 		})
 	}()
 }
@@ -991,7 +991,7 @@ func (a *App) toggleLocalPause(cell *playerCell) {
 			cell.sink.SetMuted(false)
 		}
 	}
-	a.invalidate()
+	a.playerChanged()
 }
 
 // localTransportCell is the window the transport controls: the selected one
@@ -1054,7 +1054,7 @@ func (a *App) setPlayerSplit(next int) {
 		a.playerFocusAudio()
 		a.savePrefs()
 		a.refreshMenu()
-		a.invalidate()
+		a.afterSplitChange()
 		return
 	}
 	if next < old {
@@ -1080,5 +1080,33 @@ func (a *App) setPlayerSplit(next int) {
 	a.playerFocusAudio()
 	a.savePrefs()
 	a.refreshMenu()
-	a.invalidate()
+	a.afterSplitChange()
+}
+
+// afterSplitChange publishes a grid resize to the wall and restarts its
+// entrance slide when the wall is in the normal view.
+func (a *App) afterSplitChange() {
+	if !a.bareMode && !a.gridFullScreen {
+		a.startGridEnter()
+	} else if a.enterProg != nil {
+		a.enterProg.Set(1)
+	}
+	a.touchWall()
+	a.playerChanged()
+}
+
+// ensurePlayWatch starts the playback watchdog if it is not already running and
+// a context can schedule it.
+func (a *App) ensurePlayWatch() {
+	if a.watchArmed {
+		return
+	}
+	c := currentCtx()
+	if c == nil {
+		c = a.mainCtx
+	}
+	if c == nil {
+		return
+	}
+	a.armPlayWatch(c)
 }

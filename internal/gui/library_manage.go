@@ -26,7 +26,8 @@ func (a *App) openManage() {
 	st.manageKeyword = ""
 	st.manageRenaming = ""
 	a.reloadManage()
-	a.invalidate()
+	a.syncInspectorWindows()
+	a.touchLib()
 }
 
 func (a *App) closeManage() {
@@ -49,12 +50,13 @@ func (a *App) closeManage() {
 	st.manageRenaming = ""
 	st.manageRename = ""
 	st.manageSearchAt = time.Time{}
-	a.invalidate()
+	a.syncInspectorWindows()
+	a.touchLib()
 }
 
 func (a *App) noteManageSearch() {
 	a.lib.manageSearchAt = time.Now().Add(250 * time.Millisecond)
-	a.invalidate()
+	a.after("search:manage", 250*time.Millisecond, a.flushManageSearch)
 }
 
 func (a *App) flushManageSearch() {
@@ -63,7 +65,7 @@ func (a *App) flushManageSearch() {
 		return
 	}
 	if d := time.Until(st.manageSearchAt); d > 0 {
-		a.wakeAfter(d)
+		a.after("search:manage", d, a.flushManageSearch)
 		return
 	}
 	st.manageSearchAt = time.Time{}
@@ -87,6 +89,7 @@ func (a *App) reloadManage() {
 	total, err := st.lib.CountSources(ctx, query)
 	if err != nil {
 		st.err = message(err)
+		a.touchLib()
 		return
 	}
 	st.manageTotal = total
@@ -106,6 +109,7 @@ func (a *App) reloadManage() {
 	rows, err := st.lib.ListSources(ctx, query)
 	if err != nil {
 		st.err = message(err)
+		a.touchLib()
 		return
 	}
 	st.manageRows = rows
@@ -120,6 +124,7 @@ func (a *App) reloadManage() {
 		}
 	}
 	st.manageMember = member
+	a.touchLib()
 }
 
 func (a *App) manageGroupsPane() {
@@ -138,6 +143,7 @@ func (a *App) manageGroupsPane() {
 				if g != nil && !g.System {
 					st.manageRenaming = g.ID
 					st.manageRename = g.Name
+					a.touchLib()
 				}
 			})
 			a.gmIcon("trash", T("library.deleteGroup"), true, all, func() {
@@ -205,39 +211,43 @@ func (a *App) manageAllRow() {
 func (a *App) manageGroupRow(g data.MediaGroup) {
 	st := &a.lib
 
-	p := colors()
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if st.manageRenaming == g.ID {
-		ui.Row().Style(style.Width(style.Fill), style.Height(23), style.Padding(0, 2), style.Gap(2), style.Align(style.Center)).Children(func() {
-			a.textInput(&st.manageRename).
-				OnSubmit(func() { a.renameManagedGroup(g.ID) }).Style(style.Width(style.Fill), style.FontSize(12))
-
-			actionIcon("check", T("manage.saveName"), actPlain, false, func() { a.renameManagedGroup(g.ID) })
-			actionIcon("close", T("common.cancel"), actPlain, false, func() {
-				st.manageRenaming = ""
-				st.manageRename = ""
-			})
-		})
-		return
-	}
 	selected := st.manageGroup == g.ID
 	ink := style.Palette.TextMuted
 	attrs := []style.Attr{style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer)}
 	if selected {
-		attrs = append(attrs, style.Background(p.wash))
+		attrs = append(attrs, style.Background(func() style.Color { return colors().wash }))
 		ink = style.Palette.Text
 	} else {
 		attrs = append(attrs, style.Hover(style.Background(style.Palette.SurfaceHover)))
 	}
+	renaming := st.manageRenaming == g.ID
 	row := ui.Row().Style(attrs...)
 	row.OnClick(func() {
+		if renaming {
+			return
+		}
 		st.manageGroup = g.ID
 		st.managePage = 0
 		a.reloadManage()
 	})
 	row.Children(func() {
-		ui.Text(groupName(g)).Style(style.FontSize(12), style.TextColor(ink), style.Grow(1), style.SingleLine(true), style.Ellipsis("…"))
-		ui.Textf("%d", st.counts[g.ID]).Style(style.FontSize(10.5), style.TextColor(style.Palette.TextMuted))
+		ui.Show(func() bool { return renaming }, func() {
+			ui.Row().Style(style.Width(style.Fill), style.Height(23), style.Padding(0, 2), style.Gap(2), style.Align(style.Center)).Children(func() {
+				a.textInput(&st.manageRename).
+					OnSubmit(func() { a.renameManagedGroup(g.ID) }).Style(style.Width(style.Fill), style.FontSize(12))
+
+				actionIcon("check", T("manage.saveName"), actPlain, false, func() { a.renameManagedGroup(g.ID) })
+				actionIcon("close", T("common.cancel"), actPlain, false, func() {
+					st.manageRenaming = ""
+					st.manageRename = ""
+					a.touchLib()
+				})
+			})
+		})
+		ui.Show(func() bool { return !renaming }, func() {
+			ui.Text(groupName(g)).Style(style.FontSize(12), style.TextColor(ink), style.Grow(1), style.SingleLine(true), style.Ellipsis("…"))
+			ui.Textf("%d", st.counts[g.ID]).Style(style.FontSize(10.5), style.TextColor(style.Palette.TextMuted))
+		})
 	})
 }
 
@@ -269,8 +279,7 @@ func (a *App) manageSourcesPane() {
 			Background), style.Overflow(style.Clip)).Children(func() {
 			a.scrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 				ui.Column().Style(style.Padding(2, 2)).Children(func() {
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-					if len(st.manageRows) == 0 {
+					ui.Show(func() bool { return len(st.manageRows) == 0 }, func() {
 						empty := T("manage.noSources")
 						if st.manageKeyword != "" {
 							empty = T("manage.noMatch")
@@ -278,11 +287,12 @@ func (a *App) manageSourcesPane() {
 						ui.Row().Style(style.Width(style.Fill), style.Padding(18, 10), style.Justify(style.Center)).Children(func() {
 							ui.Text(empty).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted))
 						})
-						return
-					}
-					for _, s := range st.manageRows {
-						a.manageSourceRow(s)
-					}
+					})
+					ui.Show(func() bool { return len(st.manageRows) > 0 }, func() {
+						for _, s := range st.manageRows {
+							a.manageSourceRow(s)
+						}
+					})
 				})
 			})
 		})
@@ -305,8 +315,7 @@ func (a *App) manageSourceRow(s data.MediaSource) {
 
 	row := ui.Row().Style(style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(8), style.Align(style.Center), style.Hover(style.Background(style.Palette.SurfaceHover)))
 	row.Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if st.manageGroup != "" {
+		ui.Show(func() bool { return st.manageGroup != "" }, func() {
 			checked := st.manageMember[s.ID]
 			sig := a.keyedBool("member:"+st.manageGroup+":"+s.ID, checked)
 			ui.Checkbox(sig, "").Style(style.Cursor(style.CursorPointer)).OnChange(func() {
@@ -325,7 +334,7 @@ func (a *App) manageSourceRow(s data.MediaSource) {
 				}
 				a.afterLibraryChange()
 			})
-		}
+		})
 		ui.Text(s.Name).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.MaxWidth(style.Percent(
 			34)), style.SingleLine(true), style.Ellipsis("…"))
 		ui.Text(sourceAddress(s)).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
@@ -351,7 +360,7 @@ func (a *App) beginTransferInManage(sourceID string, copyOnly bool) {
 	st := &a.lib
 	st.manageTransferID, st.manageTransferCopy = sourceID, copyOnly
 	st.manageTransferGroup = a.firstTransferTarget()
-	a.invalidate()
+	a.touchLib()
 }
 
 // firstTransferTarget is the group the 复制/移动 dialog starts on: the first one
@@ -371,7 +380,7 @@ func (a *App) closeManageTransfer() {
 	st := &a.lib
 	st.manageTransferID = ""
 	st.manageTransferGroup = ""
-	a.invalidate()
+	a.touchLib()
 }
 
 // confirmTransferInManage carries out the verb on the chosen group.

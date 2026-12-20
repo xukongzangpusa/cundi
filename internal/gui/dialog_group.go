@@ -33,14 +33,16 @@ func (a *App) openGroupEditorAt(id, name string, saveWall, onPeer bool) {
 	st.groupName = name
 	st.groupSaveWall = saveWall
 	st.groupErr = ""
-	a.invalidate()
+	a.touchDialogs()
+	a.touchLib()
 }
 
 func (a *App) closeGroupEditor() {
 	a.lib.groupOpen = false
 	a.lib.groupOnPeer = false
 	a.lib.groupErr = ""
-	a.invalidate()
+	a.touchDialogs()
+	a.touchLib()
 }
 
 func (a *App) groupEditorView() {
@@ -56,17 +58,14 @@ func (a *App) groupEditorView() {
 		ui.Column().Children(func() {
 			dialogHeader(title, "", 430, a.closeGroupEditor)
 			ui.Column().Style(s.Padding(14), s.Gap(10)).Children(func() {
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if st.groupSaveWall {
+				ui.Show(func() bool { return st.groupSaveWall }, func() {
 					ui.Text(T("library.saveViewHint")).
 						Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-				}
+				})
 				a.dialogInput(&st.groupName, T("library.groupName"), a.saveGroupEditor)
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if st.groupErr != "" {
-					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(st.groupErr).Style(s.FontSize(12), s.TextColor(colors().danger))
-				}
+				ui.Show(func() bool { return st.groupErr != "" }, func() {
+					ui.Text(func() string { return st.groupErr }).Style(s.FontSize(12), s.TextColor(func() s.Color { return colors().danger }))
+				})
 			})
 			dialogFooter(func() {
 				dialogButton(T("common.cancel"), a.closeGroupEditor)
@@ -81,16 +80,22 @@ func (a *App) saveGroupEditor() {
 	name := strings.TrimSpace(st.groupName)
 	if name == "" {
 		st.groupErr = T("err.needGroupName")
+		a.touchDialogs()
+		a.touchLib()
 		return
 	}
 	ctx := context.Background()
 	if st.groupEditing != "" {
 		if err := a.lib.lib.RenameGroup(ctx, st.groupEditing, name); err != nil {
 			st.groupErr = message(err)
+			a.touchDialogs()
+			a.touchLib()
 			return
 		}
 		st.groupOpen = false
 		st.groupOnPeer = false
+		a.touchDialogs()
+		a.touchLib()
 		a.afterLibraryChange()
 		a.toast(T("library.renamedPrefix") + name + T("frag.rq"))
 		return
@@ -98,6 +103,8 @@ func (a *App) saveGroupEditor() {
 	g, err := a.lib.lib.CreateGroup(ctx, name)
 	if err != nil {
 		st.groupErr = message(err)
+		a.touchDialogs()
+		a.touchLib()
 		return
 	}
 	if st.groupSaveWall {
@@ -107,6 +114,8 @@ func (a *App) saveGroupEditor() {
 	st.groupOnPeer = false
 	st.groupID = g.ID
 	st.selected = ""
+	a.touchDialogs()
+	a.touchLib()
 	a.afterLibraryChange()
 	a.toast(T("library.createdGroupPrefix") + name + T("frag.rq"))
 }

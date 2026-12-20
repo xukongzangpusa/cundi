@@ -71,7 +71,7 @@ func (a *App) startCellRecording(i int) {
 		cell.stream.SetRecorder(recorder)
 	}
 	a.toast(T("wall.startRecord"))
-	a.invalidate()
+	a.playerChanged()
 }
 
 // stopCellRecording turns the recorder off. The close runs off the main
@@ -93,7 +93,7 @@ func (a *App) stopCellRecording(i int) {
 	if cell.stream != nil {
 		cell.stream.ClearRecorder()
 	}
-	a.invalidate()
+	a.playerChanged()
 	go func() {
 		defer crash.Recover("gui.stopRecording")
 		err := recorder.Close()

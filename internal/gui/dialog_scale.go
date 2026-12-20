@@ -19,12 +19,12 @@ func (a *App) openScaleDialog() {
 		a.scaleCustom = a.zoomFactor() * 100
 	}
 	a.scaleOpen = true
-	a.invalidate()
+	a.touchDialogs()
 }
 
 func (a *App) closeScaleDialog() {
 	a.scaleOpen = false
-	a.invalidate()
+	a.touchDialogs()
 }
 
 // applyScaleDialog keeps the slider value as the custom level and persists it.
@@ -33,7 +33,8 @@ func (a *App) applyScaleDialog() {
 	a.scaleOpen = false
 	a.savePrefs()
 	a.refreshMenu()
-	a.invalidate()
+	a.zoom.Set(a.zoomFactor())
+	a.touchDialogs()
 }
 
 // scaleView is the 自定义 dialog: one slider from 80% to 200%, the current
@@ -61,7 +62,7 @@ func (a *App) scaleView() {
 			dialogFooter(func() {
 				dialogButton(T("common.resetDefault"), func() {
 					a.scaleCustom = 115
-					a.invalidate()
+					a.touchDialogs()
 				})
 				ui.Spacer()
 				dialogButton(T("common.cancel"), a.closeScaleDialog)

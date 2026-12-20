@@ -7,9 +7,9 @@ package gui
 
 func (a *App) helpEntries() []menuEntry {
 	return []menuEntry{
-		entryIcon("key", T("help.menuItem"), "F1", func() { a.helpOpen = true; a.invalidate() }),
-		entryIcon("external", T("about.contact"), "", func() { a.contactOpen = true; a.invalidate() }),
+		entryIcon("key", T("help.menuItem"), "F1", func() { a.helpOpen = true; a.touchDialogs() }),
+		entryIcon("external", T("about.contact"), "", func() { a.contactOpen = true; a.touchDialogs() }),
 		menuSep(),
-		entryIcon("player", T("about.title"), "", func() { a.aboutOpen = true; a.invalidate() }),
+		entryIcon("player", T("about.title"), "", func() { a.aboutOpen = true; a.touchDialogs() }),
 	}
 }

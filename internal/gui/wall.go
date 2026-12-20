@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -133,8 +134,7 @@ func (a *App) playerPageView() {
 	// and right — so its corners round exactly like the window's; only the top
 	// keeps the chrome gap under the menu.
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background), s.Padding(8, 0, 0, 0)).Children(func() {
-		// TODO(mygo 1.0): .Background(a.stageFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Background(a.stageFill()), s.Overflow(s.Clip)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Background(func() s.Color { return a.stageFillLive() }), s.Overflow(s.Clip)).Children(func() {
 			a.playerGridArea()
 			a.playerToolbar()
 		})
@@ -144,81 +144,92 @@ func (a *App) playerPageView() {
 // wallIdle is how long the transport stays after the pointer stops moving.
 const wallIdle = 2 * time.Second
 
+// capsuleWidth is the floating transport's width inside a picture area of w.
+func capsuleWidth(w float32) float32 {
+	width := w * 0.60
+	if width > 660 {
+		width = 660
+	}
+	if width < 300 {
+		width = 300
+	}
+	if w-24 < width {
+		width = w - 24
+	}
+	return width
+}
+
 // playerGridArea is the picture area with the transport floating over its foot.
 // Any pointer movement over the pictures brings it up; it fades when the pointer
 // leaves or rests still for wallIdle. A file shows a seekable bar with its total
 // duration; a live window shows a full bar and the time it has played.
 func (a *App) playerGridArea() {
-	c := ui.Current()
 	area := ui.Box().Style(s.Grow(1), s.Width(s.Fill)).
-		OnPointerMove(func(x, y float32) { a.wallPointerMoved(x, y) }).
-		OnHover(func(in bool) { a.wallPointerHover(in) })
+		OnPointerMove(func(x, y float32) {
+			a.wallPointerMoved(x, y)
+			a.after("wall-idle", wallIdle, a.updateChrome)
+			a.updateChrome()
+		}).
+		OnHover(func(in bool) {
+			a.wallPointerHover(in)
+			a.updateChrome()
+		})
 	area.Children(func() {
 		// The layout is not settled while the view is built: read where the
 		// picture area landed after the frame paints, for the next one.
 		ui.AfterFrame(func() {
 			if r := area.Bounds(); r.W > 0 {
 				a.playerOrigin = [2]float32{r.X, r.Y}
-				a.playerAreaW = r.W
+				if a.playerAreaW != r.W {
+					a.playerAreaW = r.W
+					if a.areaW != nil {
+						a.areaW.Set(r.W)
+					}
+					a.touchTransport()
+				}
 			}
 		})
-		areaW := a.playerAreaW
-		now := c.Now()
-		over := a.wallPointerOn
-		near := over && now.Sub(a.wallPointerAt) < wallIdle
-		if near {
-			// Wake once more when the idle period is up, so the bar hides even
-			// with the pointer resting still on the picture.
-			a.wakeAfter(wallIdle - now.Sub(a.wallPointerAt))
-		}
-		// A key seek wakes the bar as if the pointer had moved: the arrows are
-		// how a film is scrubbed without reaching for the mouse.
-		held := a.transportKeyHold()
-		alpha := a.chromeOpacityAfter(near || held, held, 0)
-		// The picked window's outline rides with the bar: it is settled before
-		// the pictures paint, so both appear and clear at the same speed and the
-		// wall always names its selection while the controls are on it.
-		a.chromeAlpha = alpha
-		a.playerGrid()
-		if alpha <= 0.01 {
-			return
-		}
-		target := a.transportTarget()
-		if target < 0 {
-			return
-		}
-		// Dense walls dock the transport in the toolbar, so the picture area
-		// draws no floating capsule at all.
-		if a.transportInToolbar() {
-			return
-		}
-		w := areaW
-		// The capsule keeps the picture visible on both sides: three fifths of
-		// the wall, and never wider than a player window's own bar.
-		width := w * 0.60
-		if width > 660 {
-			width = 660
-		}
-		if width < 300 {
-			width = 300
-		}
-		if w-24 < width {
-			width = w - 24
-		}
-		// 44 clears the bottom row's own label and switches, so the transport
-		// never sits on top of the controls the pointer came for.
-		a.transportWidth = width
-		ui.Box().Style(s.Position(s.Absolute), s.Left((w-width)/2), s.Width(width), s.Bottom(44), s.Opacity(alpha)).Children(func() {
-			cell := &a.playerPage.cells[target]
-			switch {
-			case cell.local && cell.video != nil && cell.stream != nil:
-				a.localTransport(target)
-			case !cell.local && cell.video != nil && cell.state == cellPlaying:
-				a.liveTransport(target)
-			default:
-				a.idleTransport(target)
-			}
+		ui.DynamicOn(a.rev.wall.Get, func(int) {
+			a.playerGrid()
 		})
+		// The floating capsule: its content follows the picked window's state,
+		// its size and opacity follow signals, so the fade never remakes it.
+		ui.Show(func() bool { return a.chrome.Get() > 0.01 }, func() {
+			ui.DynamicOn(a.rev.transport.Get, func(int) {
+				a.floatingWallTransport()
+			})
+		})
+	})
+}
+
+// floatingWallTransport is the wall's floating capsule over the picture area.
+func (a *App) floatingWallTransport() {
+	target := a.transportTarget()
+	if target < 0 || a.transportInToolbar() {
+		return
+	}
+	w := a.areaW.Peek()
+	if w <= 0 {
+		w = a.playerAreaW
+	}
+	width := capsuleWidth(w)
+	a.transportWidth = width
+	cell := &a.playerPage.cells[target]
+	ui.Box().Style(
+		s.Position(s.Absolute),
+		s.Left(func() float32 { return (a.areaW.Get() - capsuleWidth(a.areaW.Get())) / 2 }),
+		s.Width(func() float32 { return capsuleWidth(a.areaW.Get()) }),
+		s.Bottom(44),
+		s.Opacity(func() float32 { return a.chrome.Get() }),
+	).Children(func() {
+		switch {
+		case cell.local && cell.video != nil && cell.stream != nil:
+			a.localTransport(target)
+		case !cell.local && cell.video != nil && cell.state == cellPlaying:
+			a.liveTransport(target)
+		default:
+			a.idleTransport(target)
+		}
 	})
 }
 
@@ -241,27 +252,10 @@ func (a *App) playerGrid() {
 	if a.bareMode || a.gridFullScreen {
 		pad, gap = 0, 0
 	}
-	if !a.gridSeen {
-		// The first layout is not a split change: nothing slides in on launch.
-		a.gridSeen = true
-		a.gridSplitSeen = a.playerPage.split
-		a.gridEnter = false
-	} else if a.gridSplitSeen != a.playerPage.split {
-		a.gridSplitSeen = a.playerPage.split
-		if !a.bareMode && !a.gridFullScreen {
-			a.gridEnterAt = ui.Current().Now()
-		}
-		a.gridEnter = true
-	} else {
-		a.gridEnter = false
-	}
 	// The grid takes the page above the docked control bar; the transport
 	// floats over the foot while the pointer is moving over the pictures.
-	// TODO(mygo 1.0): .Background(a.stageFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Gap(gap), s.Padding(pad), s.Background(a.stageFill())).Children(func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Gap(gap), s.Padding(pad), s.Background(func() s.Color { return a.stageFillLive() })).Children(func() {
 		for r := 0; r < n; r++ {
-			r := r
 			ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.Gap(gap)).Children(func() {
 				for col := 0; col < n; col++ {
 					a.playerCellView(r*n + col)
@@ -271,12 +265,18 @@ func (a *App) playerGrid() {
 	})
 }
 
+// cellStageKey is what decides the cell's stage: a live picture, a snapshot or
+// the placeholder. DynamicOn keys on it so the video element is made only when
+// the picture itself changes.
+type cellStageKey struct {
+	mode int // 0 placeholder, 1 video, 2 snapshot
+	vp   *ui.VideoPlayer
+	snap *ui.Bitmap
+}
+
 func (a *App) playerCellView(i int) {
-	c := ui.Current()
-	p := colors()
 	st := &a.playerPage
 	cell := &st.cells[i]
-	sk := a.inkSet(cell)
 	// A live stream that stops — a dropped connection reads EOF, a decode gives
 	// up with an error — frees the cell here, on the main thread, before this
 	// frame paints it, and starts the reconnect that keeps the window alive.
@@ -292,61 +292,40 @@ func (a *App) playerCellView(i int) {
 	// No slot wears a frame at rest: the bed tone alone places it on the stage,
 	// and the pointer answers with a wash, not a line. Selection is not a frame
 	// at all — four corner brackets carry it (see cellBrackets).
-
 	radius := float32(6)
 	if a.bareMode || a.gridFullScreen {
 		radius = 0
 	}
-	attrs := []s.Attr{s.Grow(1), s.Height(s.Fill), s.Background(a.cellBed(cell)), s.Radius(radius), s.Overflow(s.Clip), s.Cursor(s.CursorPointer)}
-	// A jump from the event panel flashes the window, so the operator can find
-	// the one an entry named.
-	if a.flashCell == i {
-		if time.Now().Before(a.flashUntil) {
-			attrs = append(attrs, s.BorderWidth(2), s.BorderColor(p.liveTag))
-			a.wakeAfter(time.Until(a.flashUntil))
-		} else {
-			a.flashCell = -1
-		}
-	}
-	// A new split slides its slots up into place once, 5px over a quarter second.
-	// The edge-to-edge layers (播放模式, 多画面全屏) skip the slide: they have no
-	// chrome to ride with, and the wake it asks for would rebuild the layer.
-	if !a.gridEnterAt.IsZero() && !a.bareMode && !a.gridFullScreen {
-		elapsed := c.Now().Sub(a.gridEnterAt)
-		if elapsed < 250*time.Millisecond {
-			prog := float32(elapsed) / float32(250*time.Millisecond)
-			if prog < 0 {
-				prog = 0
+	box := ui.Box().Style(
+		s.Grow(1), s.Height(s.Fill),
+		s.Background(func() s.Color { a.rev.player.Get(); return a.cellBed(cell) }),
+		s.Radius(radius), s.Overflow(s.Clip), s.Cursor(s.CursorPointer),
+		// A new split slides its slots up into place once, 5px over a quarter
+		// second; enterProg stays 1 at rest.
+		s.Dynamic(func() s.Attr {
+			if p := a.enterProg.Get(); p < 1 {
+				return s.Translate(0, 5*(1-p))
 			}
-			attrs = append(attrs, s.Translate(0, 5*(1-prog)))
-			a.wakeAfter(250*time.Millisecond - elapsed)
-		} else {
-			a.gridEnterAt = time.Time{}
-		}
-	}
-	hovered := a.cellHover[i]
-	dropOver := a.cellDropOver == i
-	box := ui.Box().Style(attrs...).
-		OnHover(func(in bool) {
-			if a.cellHover[i] == in {
-				return
+			return s.Attr{}
+		}),
+		// A jump from the event panel flashes the window.
+		s.Dynamic(func() s.Attr {
+			if a.flashCell == i && time.Now().Before(a.flashUntil) {
+				a.flashUntilSig.Get()
+				return s.Of(s.BorderWidth(2), s.BorderColor(colors().liveTag))
 			}
-			a.cellHover[i] = in
-			a.invalidateSoon()
-		}).
+			return s.Attr{}
+		}),
+	).
+		OnHover(func(in bool) { a.setCellHover(i, in) }).
 		OnPointer(func(ev ui.PointerEvent) {
 			switch ev.Kind {
 			case ui.PointerPress:
 				if ev.Button == 1 {
 					// The context menu opens where the press was, on the cell
-					// that was clicked. The rebuild runs on the press itself,
-					// so the menu shows at once; the release has nothing left
-					// to do on the cell.
-					st.cellMenuFor = i
-					st.cellMenuX, st.cellMenuY = ev.X, ev.Y
+					// that was clicked.
 					a.selectPlayerCell(i)
-					a.setPop(&st.cellMenuOpen, true)
-					a.invalidateNow()
+					a.openCellMenu(i, ui.Point{X: ev.X, Y: ev.Y})
 				}
 			case ui.PointerRelease:
 				if ev.Button != 0 {
@@ -364,7 +343,6 @@ func (a *App) playerCellView(i int) {
 					} else if (cell.state == cellEmpty || cell.state == cellError) &&
 						strings.TrimSpace(cell.addr) != "" {
 						a.playPlayerCell(i)
-						a.invalidate()
 					}
 					return
 				}
@@ -373,15 +351,16 @@ func (a *App) playerCellView(i int) {
 		}).
 		OnDragOver(func(v sourceDrag, over bool) {
 			if over && v != "" {
-				a.cellDropOver = i
-			} else if a.cellDropOver == i {
-				a.cellDropOver = -1
+				if a.dropOver.Peek() != i {
+					a.dropOver.Set(i)
+				}
+			} else if a.dropOver.Peek() == i {
+				a.dropOver.Set(-1)
 			}
-			a.invalidate()
 		}).
 		OnDrop(func(v sourceDrag, at ui.Point) {
-			if a.cellDropOver == i {
-				a.cellDropOver = -1
+			if a.dropOver.Peek() == i {
+				a.dropOver.Set(-1)
 			}
 			if v != "" {
 				a.assignSourceToCell(string(v), i)
@@ -396,101 +375,125 @@ func (a *App) playerCellView(i int) {
 			}
 		})
 	box = box.Children(func() {
-		if hovered {
-			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0), s.Background(s.Palette.
-				Text.Alpha(0.05))).IgnoreInput(true)
-		}
+		ui.Show(func() bool { return a.cellHover.Get() == i }, func() {
+			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+				s.Background(func() s.Color { return s.Palette.Text.Alpha(0.05) })).IgnoreInput(true)
+		})
 		a.playerCellStage(i)
 		a.cellBrackets(i, radius)
 		// Up/Down answer on the window that owns the sound: the speaker and the
 		// level ride in the picture's top-left corner, and the picture itself is
 		// the label, so no window number travels with them.
-		showedLevel := a.volumePill(i)
-		// A recording is announced in the window's top-right corner, always on:
-		// the operator wants to see it without hunting for a button, and the
-		// hover actions sit a row below so the two never fight over the corner.
-		// 播放模式 keeps it too — the recording is happening whatever the chrome says.
-		//
+		a.volumePill(i)
 		// 录像在窗口右上角常显：操作员不用找按钮就能看到，hover 操作退到下一行，
 		// 两者不抢角落。播放模式同样显示——录像正在发生，与界面chrome无关。
-		if cell.recording {
+		ui.Show(func() bool {
+			a.rev.player.Get()
+			return cell.recording
+		}, func() {
 			ui.Row().Style(s.Position(s.Absolute), s.Right(6), s.Top(6), s.Gap(5), s.Align(s.Center)).IgnoreInput(true).Children(func() {
 				dot(s.Hex("#ff453a"), 7)
 				ui.Text(T("wall.recording")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(s.RGBA(255, 255, 255, 0.95)), ui.TextShadow(0, 1, 3, s.RGBA(0, 0, 0, 0.7)), s.SingleLine(true))
 			})
-		}
+		})
 		// The context menu works in 播放模式 too: the cell is clickable anyway, and
 		// the menu is where 停止并释放 and 流信息 live for a mouse-only viewer.
-		if st.cellMenuOpen && st.cellMenuFor == i {
+		ui.Show(func() bool { return a.cellMenuSig(i).Get() }, func() {
 			a.cellMenuAt(i)
-		}
+		})
 		// 播放模式 shows the picture alone: no source name and no per-cell
 		// buttons over the image.
 		if a.bareMode {
 			return
 		}
-		playing := cell.state == cellPlaying && !cell.paused
 		// The picked window states itself with one 6px dot of the accent while
 		// it plays; the brackets around it say which window is picked.
-		if !showedLevel && playing && i == st.active {
+		ui.Show(func() bool {
+			a.rev.player.Get()
+			return !a.volumePillActive(i) && cell.state == cellPlaying && !cell.paused && i == st.active
+		}, func() {
 			ui.Box().Style(s.Position(s.Absolute), s.Left(8), s.Top(8), s.Width(6), s.Height(6), s.Radius(999), s.Background(s.Palette.
 				Accent)).IgnoreInput(true)
-		}
+		})
 		// The sound follows one window: a small speaker and a green dot in the
 		// free top-right corner, gone while the pointer is on the window so the
 		// hover actions own that corner alone.
-		if !showedLevel && st.audioOn && i == st.audioFocus && cell.audio && playing && !hovered {
+		ui.Show(func() bool {
+			a.rev.player.Get()
+			if a.cellHover.Get() == i || a.volHUD.Get().cell == i {
+				return false
+			}
+			return st.audioOn && i == st.audioFocus && cell.audio && cell.state == cellPlaying && !cell.paused
+		}, func() {
 			ui.Row().Style(s.Position(s.Absolute), s.Right(8), s.Top(7), s.Gap(4), s.Align(s.Center)).
 				IgnoreInput(true).Children(func() {
 				icon("volume", 13, s.RGBA(255, 255, 255, 0.8))
 				dot(s.Hex("#30d158"), 4)
 			})
-		}
+		})
 		// The name is plain text on the picture with one soft shadow behind it —
 		// no chip, no seal. A slot with no picture wears the panel's muted ink
 		// instead, where white would paint nothing on paper.
-		if cell.sourceName != "" {
-			ink, shade := s.RGBA(255, 255, 255, 0.78), s.RGBA(0, 0, 0, 0.7)
-			if !a.cellShowsPicture(cell) {
-				ink, shade = sk.muted, s.Transparent
-			}
-			meta := ""
-			if cell.local && cell.video != nil {
-				if d := ui.Untrack(cell.video.Duration); d > 0 {
-					meta = mediaClock(d)
-				}
-			}
+		ui.Show(func() bool {
+			a.rev.player.Get()
+			return cell.sourceName != ""
+		}, func() {
 			ui.Row().Style(s.Position(s.Absolute), s.Left(9), s.Bottom(7), s.MaxWidth(s.Percent(82)), s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Text(cell.sourceName).Style(s.FontSize(11), s.TextColor(ink), ui.TextShadow(0, 1, 3, shade), s.SingleLine(true), s.Ellipsis("…")).Tooltip(cell.sourceName)
-				if meta != "" {
-					ui.Text(meta).Style(s.FontSize(10), s.TextColor(s.RGBA(255, 255, 255, 0.5)), ui.TextShadow(0, 1, 3, shade), s.SingleLine(true))
-				}
+				ui.Text(func() string {
+					a.rev.player.Get()
+					return cell.sourceName
+				}).Style(s.FontSize(11),
+					s.TextColor(func() s.Color {
+						a.rev.player.Get()
+						if a.cellShowsPicture(cell) {
+							return s.RGBA(255, 255, 255, 0.78)
+						}
+						return a.inkSet(cell).muted
+					}),
+					ui.TextShadow(0, 1, 3, func() s.Color {
+						if a.cellShowsPicture(cell) {
+							return s.RGBA(0, 0, 0, 0.7)
+						}
+						return s.Transparent
+					}()),
+					s.SingleLine(true), s.Ellipsis("…")).Tooltip(cell.sourceName)
+				ui.Show(func() bool {
+					a.rev.player.Get()
+					if !cell.local || cell.video == nil {
+						return false
+					}
+					d := cell.video.Duration()
+					return d > 0
+				}, func() {
+					ui.Text(func() string {
+						a.rev.player.Get()
+						if cell.local && cell.video != nil {
+							if d := cell.video.Duration(); d > 0 {
+								return mediaClock(d)
+							}
+						}
+						return ""
+					}).Style(s.FontSize(10), s.TextColor(s.RGBA(255, 255, 255, 0.5)), ui.TextShadow(0, 1, 3, s.RGBA(0, 0, 0, 0.7)), s.SingleLine(true))
+				})
 			})
-		}
+		})
 		// The per-window switches fade in with the pointer and out after it, so
 		// an idle wall is nothing but pictures. Sound moved to the floating
 		// transport, which controls whichever window is selected.
-		want := float32(0)
-		if hovered {
-			want = 1
-		}
-		if strings.TrimSpace(cell.addr) != "" || cell.sourceID != "" {
-			// A recording occupies the corner's first row, so the hover actions
-			// drop down a row rather than paint under the always-on badge.
-			// 录像占着角落第一行，hover 操作下移一行，而不是画在常显标记下面。
-			topY := float32(6)
-			if cell.recording {
-				topY = 32
-			}
-			top := ui.Box().Style(s.Position(s.Absolute), s.Right(6), s.Top(topY), s.Opacity(want)).IgnoreInput(want < 0.05)
-			if want > 0.01 {
-				top.Children(func() {
+		ui.Show(func() bool {
+			return a.cellHover.Get() == i && (strings.TrimSpace(cell.addr) != "" || cell.sourceID != "")
+		}, func() {
+			ui.DynamicOn(a.rev.player.Get, func(int) {
+				// A recording occupies the corner's first row, so the hover actions
+				// drop down a row rather than paint under the always-on badge.
+				topY := float32(6)
+				if cell.recording {
+					topY = 32
+				}
+				ui.Box().Style(s.Position(s.Absolute), s.Right(6), s.Top(topY)).Children(func() {
 					ui.Row().Style(s.Gap(4)).Children(func() {
 						// 多画面全屏 already owns the screen, so a per-window 全屏
-						// there has nothing to switch: both buttons would be fighting
-						// over the same full screen, one of them saying 全屏 while the
-						// screen is already full. The grid keeps only 清空, and the
-						// way out stays the single disc at the bottom right.
+						// there has nothing to switch: the grid keeps only 清空.
 						if !a.gridFullScreen {
 							focused := a.focusCell == i
 							maxTip, maxName := T("wall.playFullScreen"), "maximize"
@@ -503,68 +506,55 @@ func (a *App) playerCellView(i int) {
 						a.playerCellButton("close", fmt.Sprintf(T("msg.windowCleared"), i+1),
 							T("wall.clearHint"), false, false, func() {
 								a.clearPlayerCell(i)
-								a.invalidate()
 							})
 					})
 				})
-			}
-		}
+			})
+		})
 		// The bottom-right hover actions move up while 多画面全屏 owns the corner:
 		// the exit disc there never fades out, so the two would sit on top of
-		// each other and the disc would swallow the clicks. A lifted row keeps
-		// 快照/录像 one button-height above it.
-		//
-		// 多画面全屏占着右下角时，hover 操作上移：那里的退出圆盘常显不淡出，
-		// 两者叠在一起时圆盘会吞掉点击。抬高一排，快照/录像就在圆盘上方。
-		botY := float32(6)
-		if a.gridFullScreen {
-			botY = 38
-		}
-		bot := ui.Box().Style(s.Position(s.Absolute), s.Right(6), s.Bottom(botY), s.Opacity(want)).IgnoreInput(want < 0.05)
-		if want > 0.01 {
-			bot.Children(func() {
-				ui.Row().Style(s.Gap(4)).Children(func() {
-					shotTip := T("wall.snapshotHint")
-					shotOff := cell.state != cellPlaying || cell.stream == nil
-					if shotOff {
-						shotTip = T("err.noPictureToSnap")
-					}
-					a.playerCellButton("camera", fmt.Sprintf(T("msg.windowSnapshot"), i+1), shotTip, false, shotOff,
-						func() { a.captureCell(i) })
-					// A recording is stopped with the same button that started it,
-					// so the button stays clickable while one runs — even on a
-					// window whose stream is dark, where the start would refuse.
-					// 录像用开启它的同一按钮停止：录像中按钮保持可点——哪怕窗口
-					// 的流正断着（那时开启会被拒绝）。
-					recTip := T("wall.startRecord")
-					recOff := cell.state != cellPlaying || cell.stream == nil
-					if cell.recording {
-						recTip, recOff = T("wall.stopRecord"), false
-					}
-					a.playerCellButton("disk", fmt.Sprintf(T("msg.windowRecord"), i+1), recTip,
-						cell.recording, recOff, func() { a.toggleCellRecording(i) })
+		// each other and the disc would swallow the clicks.
+		ui.Show(func() bool {
+			return a.cellHover.Get() == i && (strings.TrimSpace(cell.addr) != "" || cell.sourceID != "")
+		}, func() {
+			ui.DynamicOn(a.rev.player.Get, func(int) {
+				botY := float32(6)
+				if a.gridFullScreen {
+					botY = 38
+				}
+				ui.Box().Style(s.Position(s.Absolute), s.Right(6), s.Bottom(botY)).Children(func() {
+					ui.Row().Style(s.Gap(4)).Children(func() {
+						shotTip := T("wall.snapshotHint")
+						shotOff := cell.state != cellPlaying || cell.stream == nil
+						if shotOff {
+							shotTip = T("err.noPictureToSnap")
+						}
+						a.playerCellButton("camera", fmt.Sprintf(T("msg.windowSnapshot"), i+1), shotTip, false, shotOff,
+							func() { a.captureCell(i) })
+						// A recording is stopped with the same button that started it,
+						// so the button stays clickable while one runs.
+						recTip := T("wall.startRecord")
+						recOff := cell.state != cellPlaying || cell.stream == nil
+						if cell.recording {
+							recTip, recOff = T("wall.stopRecord"), false
+						}
+						a.playerCellButton("disk", fmt.Sprintf(T("msg.windowRecord"), i+1), recTip,
+							cell.recording, recOff, func() { a.toggleCellRecording(i) })
+					})
 				})
 			})
-		}
+		})
 		// A row held over the slot dashes its edge in the accent, the one moment
 		// the cell borrows a whole frame.
-		if dropOver {
+		ui.Show(func() bool { return a.dropOver.Get() == i }, func() {
 			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0)).IgnoreInput(true).
 				Draw(func(pt *ui.Painter, r ui.Rect) {
 					pt.StrokeDashed(r, s.Palette.Accent, radius, 1.5)
 				})
-		}
+		})
 	})
 }
 
-// cellBrackets draws the selection: four corner brackets hugging the slot's own
-// four corners, on its border rather than inset over the picture. Each bracket
-// is one stroked path whose elbow rides the slot's corner arc, inset half the
-// stroke so its outer edge lands on the border: a square elbow would poke past
-// the rounded clip and lose its corner. The arms fade in and out with the
-// selection and follow the slot's corner radius, so a full-screen wall draws
-// them square. A light look lifts them with a white halo instead of the dark
-// drop shadow, which would paint nothing on paper.
 // listedMarkHold is how long the play list's row click keeps its mark on the
 // windows showing that source. It matches the transport's idle period, so the
 // mark leaves with the controls instead of staying pinned to the pictures.
@@ -586,77 +576,80 @@ func (a *App) listedHighlight(i int) bool {
 }
 
 func (a *App) cellBrackets(i int, radius float32) {
-	c := ui.Current()
-	st := &a.playerPage
 	// The row picked in the play list marks every window showing that source, so
 	// a stream playing in several slots reads as one selection. The mark is
 	// transient: a click raises it for a moment, then it clears like the bar.
-	listed := a.listedHighlight(i)
-	if listed {
-		a.wakeAfter(time.Until(a.listedUntil))
-	}
 	// A listed window ignores the pointer (the operator is over the panel); any
 	// other window rides the transport's opacity, so the mark clears with the bar
 	// when the pointer leaves or rests still.
-	want := float32(0)
-	if listed {
-		want = 1
-	} else if i == st.active {
-		want = a.chromeAlpha
-	}
-	t := ui.Untrack(c.Theme)
-	ov := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Opacity(want)).IgnoreInput(true)
-	if want <= 0.01 {
-		return
-	}
-	shadow, sx, sy := s.RGBA(0, 0, 0, 0.55), float32(0), float32(1)
-	if !t.Dark {
-		shadow, sx, sy = s.RGBA(255, 255, 255, 0.55), 0, 0
-	}
-	ov.Draw(func(pt *ui.Painter, r ui.Rect) {
-		const arm, thick = float32(16), float32(2)
-		in := thick / 2
-		cr := radius - in
-		if cr < 0 {
-			cr = 0
+	ui.DynamicOn(a.theme.Get, func(string) {
+		c := ui.Current()
+		st := &a.playerPage
+		t := ui.Untrack(c.Theme)
+		shadow, sx, sy := s.RGBA(0, 0, 0, 0.55), float32(0), float32(1)
+		if !t.Dark {
+			shadow, sx, sy = s.RGBA(255, 255, 255, 0.55), 0, 0
 		}
-		straight := arm - cr
-		if straight < 6 {
-			straight = 6
-		}
-		const k = 0.5523 // quarter-arc cubic handle
-		build := func(ox, oy float32) ui.Path {
-			var p ui.Path
-			p.Cap(ui.ButtCap)
-			corner := func(cx, cy, dx, dy float32) {
-				cx += ox
-				cy += oy
-				if cr <= 0 {
-					p.MoveTo(cx, cy+dy*arm).LineTo(cx, cy).LineTo(cx+dx*arm, cy)
-					return
+		ov := ui.Box().Style(
+			s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0),
+			s.Opacity(func() float32 {
+				a.rev.player.Get()
+				a.listedSig.Get()
+				a.libSel.Get()
+				if a.listedHighlight(i) {
+					return 1
 				}
-				p.MoveTo(cx, cy+dy*(cr+straight)).
-					LineTo(cx, cy+dy*cr).
-					CubeTo(cx, cy+dy*cr*(1-k), cx+dx*cr*(1-k), cy, cx+dx*cr, cy).
-					LineTo(cx+dx*(cr+straight), cy)
+				if i == st.active {
+					return a.chrome.Get()
+				}
+				return 0
+			}),
+		).IgnoreInput(true)
+		ov.Draw(func(pt *ui.Painter, r ui.Rect) {
+			const arm, thick = float32(16), float32(2)
+			in := thick / 2
+			cr := radius - in
+			if cr < 0 {
+				cr = 0
 			}
-			x0, y0 := r.X+in, r.Y+in
-			x1, y1 := r.X+r.W-in, r.Y+r.H-in
-			corner(x0, y0, 1, 1)
-			corner(x1, y0, -1, 1)
-			corner(x0, y1, 1, -1)
-			corner(x1, y1, -1, -1)
-			return p
-		}
-		if t.Dark {
-			sh := build(sx, sy)
-			pt.StrokePath(&sh, thick, shadow)
-		} else {
-			halo := build(0, 0)
-			pt.StrokePath(&halo, thick+2, shadow)
-		}
-		fg := build(0, 0)
-		pt.StrokePath(&fg, thick, s.Palette.Accent)
+			straight := arm - cr
+			if straight < 6 {
+				straight = 6
+			}
+			const k = 0.5523 // quarter-arc cubic handle
+			build := func(ox, oy float32) ui.Path {
+				var p ui.Path
+				p.Cap(ui.ButtCap)
+				corner := func(cx, cy, dx, dy float32) {
+					cx += ox
+					cy += oy
+					if cr <= 0 {
+						p.MoveTo(cx, cy+dy*arm).LineTo(cx, cy).LineTo(cx+dx*arm, cy)
+						return
+					}
+					p.MoveTo(cx, cy+dy*(cr+straight)).
+						LineTo(cx, cy+dy*cr).
+						CubeTo(cx, cy+dy*cr*(1-k), cx+dx*cr*(1-k), cy, cx+dx*cr, cy).
+						LineTo(cx+dx*(cr+straight), cy)
+				}
+				x0, y0 := r.X+in, r.Y+in
+				x1, y1 := r.X+r.W-in, r.Y+r.H-in
+				corner(x0, y0, 1, 1)
+				corner(x1, y0, -1, 1)
+				corner(x0, y1, 1, -1)
+				corner(x1, y1, -1, -1)
+				return p
+			}
+			if t.Dark {
+				sh := build(sx, sy)
+				pt.StrokePath(&sh, thick, shadow)
+			} else {
+				halo := build(0, 0)
+				pt.StrokePath(&halo, thick+2, shadow)
+			}
+			fg := build(0, 0)
+			pt.StrokePath(&fg, thick, s.Palette.Accent)
+		})
 	})
 }
 
@@ -667,52 +660,55 @@ func (a *App) cellBrackets(i int, radius float32) {
 func (a *App) cellMenuAt(i int) {
 	st := &a.playerPage
 	cell := &st.cells[i]
+	open := a.cellMenuSig(i)
+	closeMenu := func() { a.closeCellMenu() }
 	// Rows are built the same way the menu bar's drop-downs are, so a right
-	// click reads like 视频 → 流信息 and not like a second menu style. The icons
-	// are the menu's own, so both menus read as one system.
+	// click reads like 视频 → 流信息 and not like a second menu style.
 	items := []menuEntry{
 		{icon: "plus", label: T("wall.addSource"), onClick: func() {
-			a.setPop(&st.cellMenuOpen, false)
+			closeMenu()
 			a.openImport(i)
 		}},
 		{icon: "play", label: T("wall.start"), onClick: func() {
-			a.setPop(&st.cellMenuOpen, false)
+			closeMenu()
 			a.playPlayerCell(i)
 		}},
 	}
 	if cell.local {
 		items = append(items, menuEntry{icon: "refresh", label: T("wall.playFromStart"), onClick: func() {
-			a.setPop(&st.cellMenuOpen, false)
+			closeMenu()
 			a.restartLocalCell(i)
 		}})
 	}
 	items = append(items,
 		menuEntry{icon: "stop", label: T("wall.stopRelease"), onClick: func() {
-			a.setPop(&st.cellMenuOpen, false)
+			closeMenu()
 			a.stopPlayerCell(i)
-			a.invalidate()
 		}},
 		menuSep(),
 		menuEntry{icon: "info", label: T("menu.streamInfo"), onClick: func() {
-			a.setPop(&st.cellMenuOpen, false)
+			closeMenu()
 			a.openStreamInfo(i)
 		}},
 		menuEntry{icon: "edit", label: T("wall.windowProps"), onClick: func() {
-			a.setPop(&st.cellMenuOpen, false)
+			closeMenu()
 			a.openProps(i)
 		}},
 		menuSep(),
 		menuEntry{icon: "trash", label: T("wall.clear"), onClick: func() {
-			a.setPop(&st.cellMenuOpen, false)
+			closeMenu()
 			a.clearPlayerCell(i)
 		}},
 	)
-	at := ui.Box().Style(s.Position(s.Absolute), s.Left(st.cellMenuX), s.Top(st.cellMenuY), s.Width(0), s.Height(0))
-	ui.PopoverBase(at, a.boolSig(&st.cellMenuOpen), popoverSurface(190, func() { a.menuDrop(items) }),
+	pos := a.cellMenuPos.Peek()
+	at := ui.Box().Style(s.Position(s.Absolute), s.Left(pos.X), s.Top(pos.Y), s.Width(0), s.Height(0))
+	ui.PopoverBase(at, open, popoverSurface(190, func() { a.menuDrop(items) }),
 		ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 2})
-	if !st.cellMenuOpen {
-		st.cellMenuFor = -1
-	}
+	ui.Watch(open.Get, func(on, prev bool) {
+		if !on && prev && a.playerPage.cellMenuFor == i {
+			a.playerPage.cellMenuFor = -1
+		}
+	})
 }
 
 // playerCellButton is the prototype's hover action: a 22px glass square with a
@@ -743,66 +739,83 @@ func (a *App) playerCellButton(name, label, tip string, active, disabled bool, f
 // playerCellStage draws the state layer an empty or waking slot shows.
 func (a *App) playerCellStage(i int) {
 	cell := &a.playerPage.cells[i]
-	p := colors()
 	// A picture keeps a black bed: a tinted letterbox would stain the film it
 	// frames. Only an empty, waking or failed window is recessed into the skin.
-	fill := a.cellBed(cell)
-	// TODO(mygo 1.0): .Background(fill) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if cell.state == cellPlaying && cell.video != nil {
-			// A held local file shows the snapshot it started from, with the mark
-			// and the play button on it, instead of a frozen last frame.
-			if cell.paused && cell.snap != nil {
-				a.cellSnapshotStage(cell)
-				return
+	ui.Box().Style(
+		s.Width(s.Fill), s.Height(s.Fill),
+		s.Background(func() s.Color { a.rev.player.Get(); return a.cellBed(cell) }),
+		s.Align(s.Center), s.Justify(s.Center),
+	).Children(func() {
+		ui.DynamicOn(func() cellStageKey {
+			a.rev.player.Get()
+			switch {
+			case cell.state == cellPlaying && cell.video != nil && !(cell.paused && cell.snap != nil):
+				return cellStageKey{mode: 1, vp: cell.video}
+			case cell.snap != nil && ((cell.state == cellPlaying && cell.video != nil && cell.paused) ||
+				(cell.state == cellEmpty && strings.TrimSpace(cell.addr) != "")):
+				return cellStageKey{mode: 2, snap: cell.snap}
+			default:
+				return cellStageKey{mode: 0}
 			}
-			ui.Video(cell.video).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
-			return
-		}
-		// A window that has played before keeps its picture when it stops: the
-		// snapshot stands in for the empty slot.
-		if cell.state == cellEmpty && cell.snap != nil && strings.TrimSpace(cell.addr) != "" {
-			a.cellSnapshotStage(cell)
-			return
-		}
-		// The prototype puts a faint brand mark behind every slot that is not
-		// showing a picture, so an empty wall still reads as this player.
-		a.cellWatermark()
-		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		switch cell.state {
-		case cellLoading:
-			ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-				ui.Spinner()
-				// TODO(mygo 1.0): .TextColor(p.emptyMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(T("state.pulling")).Style(s.FontSize(12), s.TextColor(p.emptyMuted))
+		}, func(k cellStageKey) {
+			switch k.mode {
+			case 1:
+				ui.Video(k.vp).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
+			case 2:
+				a.cellSnapshotStage(k.snap)
+			default:
+				// The prototype puts a faint brand mark behind every slot that is
+				// not showing a picture, so an empty wall still reads as this
+				// player.
+				a.cellWatermark()
+				a.cellPlaceholder(i)
+			}
+		})
+	})
+}
+
+// cellPlaceholder is the state text an empty or waking slot shows over the
+// watermark.
+func (a *App) cellPlaceholder(i int) {
+	cell := &a.playerPage.cells[i]
+	p := colors()
+	ui.Show(live(a.rev.player, func() bool { return cell.state == cellLoading }), func() {
+		ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+			ui.Spinner()
+			ui.Text(T("state.pulling")).Style(s.FontSize(12), s.TextColor(func() s.Color { return colors().emptyMuted }))
+		})
+	})
+	ui.Show(live(a.rev.player, func() bool { return cell.state == cellReconnecting }), func() {
+		ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Padding(16)).Children(func() {
+			ui.Spinner()
+			ui.Text(func() string {
+				a.rev.player.Get()
+				return fmt.Sprintf(T("state.reconnectingAttempt"), cell.attempt)
+			}).Style(s.FontSize(12), s.TextColor(func() s.Color { return colors().emptyWarn }))
+			ui.Show(live(a.rev.player, func() bool { return cell.err != nil }), func() {
+				ui.Text(func() string {
+					a.rev.player.Get()
+					if cell.err == nil {
+						return ""
+					}
+					return message(cell.err)
+				}).Style(s.FontSize(11), s.TextColor(func() s.Color { return colors().emptyMuted }), s.SingleLine(true), s.Ellipsis("…"))
 			})
-		case cellReconnecting:
-			ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Padding(16)).Children(func() {
-				ui.Spinner()
-				// TODO(mygo 1.0): .TextColor(p.emptyWarn) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Textf(T("state.reconnectingAttempt"), cell.attempt).Style(s.FontSize(12), s.TextColor(p.emptyWarn))
+		})
+	})
+	ui.Show(live(a.rev.player, func() bool { return cell.state == cellError }), func() {
+		ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(6), s.Padding(16)).Children(func() {
+			icon("bell", 18, p.emptyDanger)
+			ui.Text(func() string {
+				a.rev.player.Get()
+				msg := T("state.playFailed")
 				if cell.err != nil {
-					// TODO(mygo 1.0): .TextColor(p.emptyMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(message(cell.err)).Style(s.FontSize(11), s.TextColor(p.emptyMuted), s.SingleLine(true), s.Ellipsis("…"))
+					msg = message(cell.err)
 				}
-			})
-		case cellError:
-			msg := T("state.playFailed")
-			if cell.err != nil {
-				msg = message(cell.err)
-			}
-			ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(6), s.Padding(16)).Children(func() {
-				icon("bell", 18, p.emptyDanger)
-				// TODO(mygo 1.0): .TextColor(p.emptyMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(msg).Style(s.FontSize(12), s.TextColor(p.emptyMuted))
-				a.cellLink(T("common.retry"), func() { a.playPlayerCell(i) })
-			})
-		case cellEmpty:
-			// A stopped window keeps only the watermark: starting again is a
-			// double click in the play list or 播放 on the toolbar, so the picture
-			// never carries a button.
-		}
+				return msg
+			}).Style(s.FontSize(12), s.TextColor(func() s.Color { return colors().emptyMuted }))
+			a.cellLink(T("common.retry"), func() { a.playPlayerCell(i) })
+		})
 	})
 }
 
@@ -810,9 +823,9 @@ func (a *App) playerCellStage(i int) {
 // to show: the snapshot fills the cell, and nothing else. The picture carries no
 // button; starting again is a double click in the play list or 播放 on the
 // toolbar.
-func (a *App) cellSnapshotStage(cell *playerCell) {
+func (a *App) cellSnapshotStage(snap *ui.Bitmap) {
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		ui.Image(cell.snap).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+		ui.Image(snap).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 	})
 }
 
@@ -825,11 +838,14 @@ func (a *App) cellWatermark() {
 	// The mark is the window's own text ink at a whisper — seven percent on the
 	// dark looks, a touch more on paper — so it belongs to the appearance
 	// without ever competing with a picture.
-	l := lookFor(a.effectiveMode())
 	ui.Column().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
-		// TODO(mygo 1.0): .Size(size * w / h) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Opacity(l.wm) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Icon(mark).Style(s.Width(size*w/h), s.Height(size), s.TextColor(s.Palette.Text), s.Opacity(l.wm)).Label("Cundi")
+		ui.Icon(mark).Style(s.Width(size*w/h), s.Height(size), s.TextColor(s.Palette.Text),
+			s.Opacity(func() float32 {
+				if a.theme != nil {
+					a.theme.Get()
+				}
+				return lookFor(a.effectiveMode()).wm
+			})).Label("Cundi")
 	})
 }
 
@@ -865,6 +881,29 @@ func (a *App) cellLink(label string, fn func()) {
 // strip; the transport itself floats over the pictures only while the pointer
 // is there, so it never shares this row.
 func (a *App) playerToolbar() {
+	// The strip stays on the look's own surface, separated from the stage by tone
+	// alone: quiet enough to sit under the pictures for hours, tinted only by the
+	// controls that are on.
+	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.Surface)).Children(func() {
+		// Dense walls dock the transport in the toolbar, so the picture area
+		// draws no floating capsule at all.
+		ui.Show(func() bool {
+			a.rev.wall.Get()
+			return a.transportInToolbar()
+		}, func() {
+			ui.DynamicOn(a.rev.transport.Get, func(int) {
+				a.toolbarTransport()
+			})
+		})
+		ui.DynamicOn(a.rev.wall.Get, func(int) {
+			a.toolbarRow()
+		})
+	})
+}
+
+// toolbarRow is the strip's tool row: rebuilt when the toolbar's own state
+// (split, patrol, audio switch, play list) changes, never per frame.
+func (a *App) toolbarRow() {
 	st := &a.playerPage
 	tools := func() {
 		a.splitTool()
@@ -891,27 +930,27 @@ func (a *App) playerToolbar() {
 			a.applyPlayerAudio()
 		})
 		ui.Spacer()
-		// The wall's own clock: a green dot and the running second. The split
-		// selector on the left already states how many pictures the grid holds,
-		// so the clock does not repeat it. The text follows a signal ticked once
-		// a second, so the second hand moves without rebuilding the wall.
+		// The wall's own clock: a green dot and the running second. The text
+		// follows a signal ticked once a second, so the second hand moves
+		// without rebuilding the wall.
 		if !a.clockArmed {
 			a.clockArmed = true
 			a.armClock(ui.Current())
 		}
 		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(0, 6)).Children(func() {
 			dot(s.Hex("#30d158"), 4)
-			ui.Text(a.clockSig).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			ui.Text(a.clock).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		})
 		// The trailing switch shows or hides the play list, which is always on the
 		// window's right.
+		shown := a.treeVisible.Peek()
 		listTip := T("wall.hidePlaylist")
-		if !a.treeVisible {
+		if !shown {
 			listTip = T("wall.showPlaylist")
 		}
 		lbAttrs := []s.Attr{s.Height(26), s.Width(30), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(colors().wash))}
 		listInk := s.Palette.TextMuted
-		if a.treeVisible {
+		if shown {
 			listInk = s.Palette.Accent
 			lbAttrs = append(lbAttrs, s.Background(s.Palette.Accent.Alpha(0.10)))
 		}
@@ -920,17 +959,7 @@ func (a *App) playerToolbar() {
 			icon("list", 13, listInk)
 		})
 	}
-	// The strip stays on the look's own surface, separated from the stage by tone
-	// alone: quiet enough to sit under the pictures for hours, tinted only by the
-	// controls that are on.
-	barFill, _ := a.footChrome()
-	// TODO(mygo 1.0): .Background(barFill) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Column().Style(s.Width(s.Fill), s.Background(barFill)).Children(func() {
-		if a.transportInToolbar() {
-			a.toolbarTransport()
-		}
-		ui.Row().Style(s.Height(36), s.Width(s.Fill), s.Padding(0, 10), s.Gap(2), s.Align(s.Center)).Children(tools)
-	})
+	ui.Row().Style(s.Height(36), s.Width(s.Fill), s.Padding(0, 10), s.Gap(2), s.Align(s.Center)).Children(tools)
 }
 
 // toolbarTool is one strip tool, icon only in a fixed cell: the pointer only
@@ -964,21 +993,23 @@ func toolbarTool(name, tip string, on bool, fn func(), extra ...func()) ui.Eleme
 // patrolRing is the carousel's countdown: a conic ring of the accent turning
 // over the track colour, the seconds left inside on the foot's own surface.
 func (a *App) patrolRing() {
-	total := a.patrolSeconds()
-	left := a.patrolLeft
-	if left < 0 {
-		left = 0
+	fracAt := func(left int) float32 {
+		total := a.patrolSeconds()
+		if left < 0 {
+			left = 0
+		}
+		if left > total {
+			left = total
+		}
+		if total <= 0 {
+			return 0
+		}
+		return float32(total-left) / float32(total)
 	}
-	if left > total {
-		left = total
-	}
-	frac := float32(0)
-	if total > 0 {
-		frac = float32(total-left) / float32(total)
-	}
-	fill, _ := a.footChrome()
 	track := colors().track
-	ui.Box().Style(s.Width(15), s.Height(15), s.Align(s.Center), s.Justify(s.Center)).Draw(func(pt *ui.Painter, r ui.Rect) {
+	ring := ui.Box().Style(s.Width(15), s.Height(15), s.Align(s.Center), s.Justify(s.Center)).Draw(func(pt *ui.Painter, r ui.Rect) {
+		left := a.patrolLeftSig.Peek()
+		frac := fracAt(left)
 		pt.FillConicGradient(r, ui.ConicGradient{
 			Stops: []ui.GradientStop{
 				{Color: s.Palette.Accent, At: 0},
@@ -987,9 +1018,20 @@ func (a *App) patrolRing() {
 				{Color: track, At: 1},
 			},
 		}, r.W/2)
-		pt.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, fill, (r.W-4)/2)
-	}).Children(func() {
-		ui.Textf("%d", left).Style(s.FontSize(8.5), s.TextColor(s.Palette.TextMuted))
+		pt.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, s.Palette.Surface, (r.W-4)/2)
+	})
+	ui.Effect(func() {
+		a.patrolLeftSig.Get()
+		ring.Repaint()
+	})
+	ring.Children(func() {
+		ui.Text(func() string {
+			left := a.patrolLeftSig.Get()
+			if left < 0 {
+				left = 0
+			}
+			return strconv.Itoa(left)
+		}).Style(s.FontSize(8.5), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
@@ -999,27 +1041,30 @@ func (a *App) splitTool() {
 	ink := s.Palette.TextMuted
 	attrs := []s.Attr{s.Height(26), s.Padding(0, 8), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(s.Palette.
 		Border), s.Hover(s.Background(colors().wash))}
-	if a.splitOpen {
+	if a.splitOpen.Peek() {
 		attrs = append(attrs, s.Background(colors().wash))
 	}
 	btn := ui.ButtonBase().Style(attrs...).Tooltip(T("menu.splitPresets"))
 	btn = btn.OnClick(func() {
-		a.setPop(&a.splitOpen, !a.boolSig(&a.splitOpen).Peek())
-		a.invalidate()
+		a.splitOpen.Set(!a.splitOpen.Peek())
 	}).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			icon("grid", 15, ink)
-			ui.Textf(T("menu.splitN"), a.playerPage.split).Style(s.FontSize(12), s.TextColor(ink))
+			ui.Text(func() string {
+				a.rev.wall.Get()
+				return fmt.Sprintf(T("menu.splitN"), a.playerPage.split)
+			}).Style(s.FontSize(12), s.TextColor(ink))
 			icon("down", 10, s.Palette.TextMuted)
 		})
 	})
-	ui.PopoverBase(btn, a.boolSig(&a.splitOpen), popoverSurface(160, func() { a.splitDrop() }))
+	ui.PopoverBase(btn, a.splitOpen, popoverSurface(160, func() {
+		ui.DynamicOn(a.rev.wall.Get, func(int) { a.splitDrop() })
+	}))
 }
 
 // splitDrop lists the eight grids with the current one ticked.
 func (a *App) splitDrop() {
 	ui.Column().Style(s.Width(s.Fill)).Children(func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, n := range playerSplits {
 			n := n
 			itemAttrs := []s.Attr{s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Cursor(s.CursorPointer), s.Hover(s.Background(colors().wash))}
@@ -1028,9 +1073,8 @@ func (a *App) splitDrop() {
 			}
 			item := ui.ButtonBase().Style(itemAttrs...)
 			item.OnClick(func() {
-				a.setPop(&a.splitOpen, false)
+				a.splitOpen.Set(false)
 				a.setPlayerSplit(n)
-				a.invalidate()
 			}).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 					if a.playerPage.split == n {

@@ -25,13 +25,13 @@ func (a *App) openRecordDirDialog() {
 	a.recordDirText = a.recordDir
 	a.recordDirErr = ""
 	a.recordDirOpen = true
-	a.invalidate()
+	a.touchDialogs()
 }
 
 func (a *App) closeRecordDirDialog() {
 	a.recordDirOpen = false
 	a.recordDirErr = ""
-	a.invalidate()
+	a.touchDialogs()
 }
 
 // applyRecordDirDialog stores the folder after checking it can hold videos: an
@@ -47,13 +47,14 @@ func (a *App) applyRecordDirDialog() {
 		if err := os.MkdirAll(choice, 0o755); err != nil {
 			a.recordDirErr = choice
 			a.toast(T("dialog.recordDirFailed") + err.Error())
+			a.touchDialogs()
 			return
 		}
 	}
 	a.recordDir = choice
 	a.recordDirOpen = false
 	a.savePrefs()
-	a.invalidate()
+	a.touchDialogs()
 }
 
 // pickRecordDir opens the system folder picker off the main thread, because
@@ -78,7 +79,7 @@ func (a *App) pickRecordDir() {
 		}
 		a.post(func() {
 			a.recordDirText = paths[0]
-			a.invalidate()
+			a.touchDialogs()
 		})
 	}()
 }
@@ -100,10 +101,9 @@ func (a *App) recordDirView() {
 					}).Style(s.Width(s.Fill))
 					dialogButton(T("dialog.chooseFolder"), func() { a.pickRecordDir() })
 				})
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if a.recordDirErr != "" {
-					ui.Text(a.recordDirErr).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.Width(s.Fill))
-				}
+				ui.Show(func() bool { return a.recordDirErr != "" }, func() {
+					ui.Text(func() string { return a.recordDirErr }).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.Width(s.Fill))
+				})
 			})
 			dialogFooter(func() {
 				dialogButton(T("common.apply"), func() { a.applyRecordDirDialog() })

@@ -53,9 +53,9 @@ func (a *App) helpView() {
 	if !a.cfg.UI.TreeRight {
 		side = T("layout.left")
 	}
-	a.dialogCard(func() { a.helpOpen = false; a.invalidate() }, 640, func() {
+	a.dialogCard(func() { a.helpOpen = false; a.touchDialogs() }, 640, func() {
 		ui.Column().Style(s.Height(dialogHeight(620))).Children(func() {
-			dialogHeader(T("help.title"), T("help.subtitle"), 640, func() { a.helpOpen = false; a.invalidate() })
+			dialogHeader(T("help.title"), T("help.subtitle"), 640, func() { a.helpOpen = false; a.touchDialogs() })
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(14), s.Gap(12)).Children(func() {
 					bullets := []string{
@@ -65,7 +65,6 @@ func (a *App) helpView() {
 						T("help.dragCastPrefix") + side + T("help.dragCastBody"),
 						T("help.localControls"),
 					}
-					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					for _, line := range bullets {
 						ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
 							ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
@@ -93,7 +92,6 @@ func (a *App) helpView() {
 						{T("help.rightClick"), T("help.contextMenu")},
 					}
 					ui.Column().Style(s.Gap(2)).Children(func() {
-						// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						for _, k := range keys {
 							ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 								ui.Text(k[0]).Style(s.FontSize(11), s.TextColor(s.Palette.Text), s.Width(78), s.Padding(2, 6), s.Radius(4), s.BorderWidth(1), s.BorderColor(s.Palette.
@@ -106,7 +104,7 @@ func (a *App) helpView() {
 				})
 			})
 			dialogFooter(func() {
-				dialogPrimaryButton(T("common.ok"), func() { a.helpOpen = false; a.invalidate() })
+				dialogPrimaryButton(T("common.ok"), func() { a.helpOpen = false; a.touchDialogs() })
 			})
 		})
 	})
@@ -118,12 +116,11 @@ func (a *App) contactView() {
 		{T("about.email"), "459685578@qq.com"},
 		{T("about.wechat"), "xukongzangpusa141319"},
 	}
-	a.dialogCard(func() { a.contactOpen = false; a.invalidate() }, 460, func() {
+	a.dialogCard(func() { a.contactOpen = false; a.touchDialogs() }, 460, func() {
 		ui.Column().Children(func() {
-			dialogHeader(T("about.contact"), T("about.feedbackHint"), 460, func() { a.contactOpen = false; a.invalidate() })
+			dialogHeader(T("about.contact"), T("about.feedbackHint"), 460, func() { a.contactOpen = false; a.touchDialogs() })
 			ui.Column().Style(s.Padding(14)).Children(func() {
 				dialogSection(func() {
-					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					for _, row := range rows {
 						ui.Row().Style(s.Gap(8)).Children(func() {
 							ui.Text(row[0]).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Width(48))
@@ -133,7 +130,7 @@ func (a *App) contactView() {
 				})
 			})
 			dialogFooter(func() {
-				dialogPrimaryButton(T("common.ok"), func() { a.contactOpen = false; a.invalidate() })
+				dialogPrimaryButton(T("common.ok"), func() { a.contactOpen = false; a.touchDialogs() })
 			})
 		})
 	})
@@ -146,12 +143,11 @@ func (a *App) aboutView() {
 		{T("about.author"), "xukongzangpusa"},
 		{T("about.email"), "459685578@qq.com"},
 	}
-	a.dialogCard(func() { a.aboutOpen = false; a.invalidate() }, 420, func() {
+	a.dialogCard(func() { a.aboutOpen = false; a.touchDialogs() }, 420, func() {
 		ui.Column().Children(func() {
-			dialogHeader(T("about.title"), T("about.desc"), 420, func() { a.aboutOpen = false; a.invalidate() })
+			dialogHeader(T("about.title"), T("about.desc"), 420, func() { a.aboutOpen = false; a.touchDialogs() })
 			ui.Column().Style(s.Padding(14)).Children(func() {
 				dialogSection(func() {
-					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					for _, row := range rows {
 						ui.Row().Style(s.Gap(8)).Children(func() {
 							ui.Text(row[0]).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Width(48))
@@ -161,7 +157,7 @@ func (a *App) aboutView() {
 				})
 			})
 			dialogFooter(func() {
-				dialogPrimaryButton(T("common.ok"), func() { a.aboutOpen = false; a.invalidate() })
+				dialogPrimaryButton(T("common.ok"), func() { a.aboutOpen = false; a.touchDialogs() })
 			})
 		})
 	})

@@ -28,95 +28,53 @@ func (a *App) openStreamInfo(cell int) {
 	st.cell = cell
 	st.auto = true
 	st.updated = time.Now()
-	a.invalidate()
+	a.syncInspectorWindows()
+	a.touchPlayer()
 }
 
 func (a *App) closeStreamInfo() {
 	a.streamInfo.open = false
-	a.invalidate()
-}
-
-func (a *App) streamInfoView() {
-	st := &a.streamInfo
-
-	// Refresh once a second while the dialog is visible and its box is ticked.
-	// One shared wake timer: the view also rebuilds for other reasons while a
-	// stream plays, and each rebuild must not add a timer of its own.
-	if st.open && st.auto {
-		if time.Since(st.updated) >= time.Second {
-			st.updated = time.Now()
-		}
-		a.wakeAfter(time.Until(st.updated.Add(time.Second)))
-	}
-
-	a.dialogCard(a.closeStreamInfo, 780, func() {
-		ui.Column().Style(s.Height(dialogHeight(540))).Children(func() {
-			dialogHeader(T("info.title"), T("info.subtitle"), 780, a.closeStreamInfo)
-			ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.Gap(12), s.Padding(12, 14)).Children(func() {
-				a.streamInfoList()
-				// The detail pane scrolls: at 适中/更大 the logical window is
-				// shorter, and every field must stay reachable. The right gutter
-				// keeps the content clear of the overlay scroll bar. Selectable
-				// lets the operator drag over any field — value, label or log
-				// line — and copy it from the menu, the way an inspector's text
-				// is taken away.
-				a.scrollView().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Padding(0, 14, 0, 0)).Selectable().
-						Children(func() { a.streamInfoDetail() })
-				})
-			})
-			dialogFooter(func() {
-				a.checkbox(&st.auto, T("info.autoRefresh")).Style(s.FontSize(12), s.Cursor(s.CursorPointer))
-				ui.Textf(T("info.updatedAt"), st.updated.Format("15:04:05")).
-					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-				ui.Spacer()
-				dialogButton(T("common.refresh"), func() {
-					st.updated = time.Now()
-					a.invalidate()
-				})
-				dialogPrimaryButton(T("common.close"), a.closeStreamInfo)
-			})
-		})
-	})
+	a.syncInspectorWindows()
+	a.touchPlayer()
 }
 
 func (a *App) streamInfoList() {
 	st := &a.streamInfo
 
-	p := colors()
-	// TODO(mygo 1.0): .Background(p.surface2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Column().Style(s.Width(190), s.Height(s.Fill), s.Background(p.surface2), s.Radius(0), s.BorderWidth(1), s.BorderColor(s.Palette.
+	ui.Column().Style(s.Width(190), s.Height(s.Fill), s.Background(func() s.Color { return colors().surface2 }), s.Radius(0), s.BorderWidth(1), s.BorderColor(s.Palette.
 		Border), s.Overflow(s.Clip)).Children(func() {
 		a.scrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Padding(4), s.Gap(1)).Children(func() {
-				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for i := 0; i < a.playerPage.split; i++ {
 					i := i
 					cell := &a.playerPage.cells[i]
-					ink := p.placeholder
-					switch cell.state {
-					case cellPlaying:
-						ink = p.success
-					case cellError:
-						ink = p.danger
-					case cellLoading, cellReconnecting:
-						ink = p.warning
+					ink := func() s.Color {
+						pp := colors()
+						switch cell.state {
+						case cellPlaying:
+							return pp.success
+						case cellError:
+							return pp.danger
+						case cellLoading, cellReconnecting:
+							return pp.warning
+						}
+						return pp.placeholder
 					}
 					// The selected row keeps its well; a row the pointer rests on
 					// lights one step up from the panel, so the list answers the
 					// hand the way the menus do.
-					bg := s.Transparent
-					if i == st.cell {
-						bg = p.soft
+					bg := func() s.Color {
+						if i == st.cell {
+							return colors().soft
+						}
+						return s.Transparent
 					}
 					ui.Row().Style(s.Width(s.Fill), s.Padding(4, 6), s.Gap(6), s.Radius(6), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(bg), s.Hover(s.Background(s.Palette.SurfacePressed))).
-						OnClick(func() { st.cell = i; st.updated = time.Now(); a.invalidate() }).
+						OnClick(func() { st.cell = i; st.updated = time.Now(); a.touchPlayer() }).
 						Children(func() {
-							// TODO(mygo 1.0): .Background(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Box().Style(s.Width(7), s.Height(7), s.Radius(999), s.Background(ink))
 							ui.Text(a.cellName(i)).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
-							// TODO(mygo 1.0): .TextColor(p.placeholder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Textf("%d", i+1).Style(s.FontSize(11), s.TextColor(p.placeholder))
+							ui.Textf("%d", i+1).Style(s.FontSize(11), s.TextColor(func() s.Color { return colors().placeholder }))
 						})
 				}
 			})
@@ -191,33 +149,34 @@ func (a *App) infoSection(title string, rows [][2]string) {
 // streamLogs is the window's real log ring, oldest first, in a monospace-looking
 // block with a colored level dot.
 func (a *App) streamLogs(cell *playerCell) {
-	p := colors()
-	// TODO(mygo 1.0): .Background(p.surface2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Box().Style(s.Width(s.Fill), s.Height(94), s.Background(p.surface2), s.Radius(0), s.BorderWidth(1), s.BorderColor(s.Palette.
+	ui.Box().Style(s.Width(s.Fill), s.Height(94), s.Background(func() s.Color { return colors().surface2 }), s.Radius(0), s.BorderWidth(1), s.BorderColor(s.Palette.
 		Border), s.Overflow(s.Clip)).Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if len(cell.logs) == 0 {
+		ui.Show(func() bool { return len(cell.logs) == 0 }, func() {
 			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(p.placeholder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(T("info.noLog")).Style(s.FontSize(12), s.TextColor(p.placeholder))
+				ui.Text(T("info.noLog")).Style(s.FontSize(12), s.TextColor(func() s.Color { return colors().placeholder }))
 			})
-			return
-		}
-		a.scrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			// The right gutter keeps the text clear of this box's own overlay
-			// scroll bar.
-			ui.Column().Style(s.Padding(4, 14, 4, 8), s.Gap(1)).Children(func() {
-				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				for _, l := range cell.logs {
-					ink := s.Palette.TextMuted
-					if l.Level == eventWarn {
-						ink = p.warning
-					} else if l.Level == eventError {
-						ink = p.danger
+		})
+		ui.Show(func() bool { return len(cell.logs) > 0 }, func() {
+			a.scrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				// The right gutter keeps the text clear of this box's own overlay
+				// scroll bar.
+				ui.Column().Style(s.Padding(4, 14, 4, 8), s.Gap(1)).Children(func() {
+					for _, l := range cell.logs {
+						l := l
+						ink := func() s.Color {
+							p := colors()
+							switch l.Level {
+							case eventWarn:
+								return p.warning
+							case eventError:
+								return p.danger
+							}
+							return s.Palette.TextMuted
+						}
+						ui.Textf("%s  %s", l.Clock, l.Text).
+							Style(s.FontSize(11), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…")).Tooltip(l.Text)
 					}
-					ui.Textf("%s  %s", l.Clock, l.Text).
-						Style(s.FontSize(11), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…")).Tooltip(l.Text)
-				}
+				})
 			})
 		})
 	})

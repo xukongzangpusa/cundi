@@ -18,12 +18,12 @@ func (a *App) openSeekStep() {
 	a.seekStepOpen = true
 	a.seekStepInput = strconv.Itoa(a.seekStepSeconds())
 	a.seekStepErr = ""
-	a.invalidate()
+	a.touchDialogs()
 }
 
 func (a *App) closeSeekStep() {
 	a.seekStepOpen = false
-	a.invalidate()
+	a.touchDialogs()
 }
 
 // saveSeekStep stores the typed step, in seconds.
@@ -31,6 +31,7 @@ func (a *App) saveSeekStep() {
 	n, err := strconv.Atoi(strings.TrimSpace(a.seekStepInput))
 	if err != nil || n < 1 || n > 3600 {
 		a.seekStepErr = T("err.secondsRange")
+		a.touchDialogs()
 		return
 	}
 	a.seekStepOpen = false
@@ -54,7 +55,7 @@ func (a *App) seekStepView() {
 		}
 		a.seekStepInput = strconv.Itoa(n)
 		a.seekStepErr = ""
-		a.invalidate()
+		a.touchDialogs()
 	}
 	a.dialogCard(a.closeSeekStep, 280, func() {
 		ui.Column().Children(func() {
@@ -77,13 +78,11 @@ func (a *App) seekStepView() {
 					nudge("+", T("menu.increaseSecond"), 1)
 					ui.Text(T("common.secondsUnit")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				})
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if a.seekStepErr != "" {
-					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(a.seekStepErr).Style(s.FontSize(11), s.TextColor(colors().danger))
-				} else {
+				ui.Show(func() bool { return a.seekStepErr != "" }, func() {
+					ui.Text(func() string { return a.seekStepErr }).Style(s.FontSize(11), s.TextColor(func() s.Color { return colors().danger }))
+				}, func() {
 					ui.Text(T("menu.secondsRange")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-				}
+				})
 			})
 			dialogFooter(func() {
 				dialogButton(T("common.cancel"), a.closeSeekStep)

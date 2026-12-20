@@ -39,12 +39,12 @@ func (a *App) openLayoutSave() {
 	a.layoutSaveOpen = true
 	a.layoutName = T("layouts.prefix") + time.Now().Format("01-02 15:04")
 	a.layoutErr = ""
-	a.invalidate()
+	a.touchDialogs()
 }
 
 func (a *App) closeLayoutSave() {
 	a.layoutSaveOpen = false
-	a.invalidate()
+	a.touchDialogs()
 }
 
 func (a *App) layoutSaveView() {
@@ -55,11 +55,9 @@ func (a *App) layoutSaveView() {
 				ui.Text(T("layouts.saveDesc")).
 					Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				a.dialogInput(&a.layoutName, T("layouts.name"), a.saveCurrentLayout)
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if a.layoutErr != "" {
-					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(a.layoutErr).Style(s.FontSize(12), s.TextColor(colors().danger))
-				}
+				ui.Show(func() bool { return a.layoutErr != "" }, func() {
+					ui.Text(func() string { return a.layoutErr }).Style(s.FontSize(12), s.TextColor(func() s.Color { return colors().danger }))
+				})
 			})
 			dialogFooter(func() {
 				dialogButton(T("common.cancel"), a.closeLayoutSave)
@@ -74,10 +72,12 @@ func (a *App) saveCurrentLayout() {
 	name := strings.TrimSpace(a.layoutName)
 	if name == "" {
 		a.layoutErr = T("err.layoutName")
+		a.touchDialogs()
 		return
 	}
 	if a.lib.lib == nil {
 		a.layoutErr = T("err.noLayoutStore")
+		a.touchDialogs()
 		return
 	}
 	st := &a.playerPage
@@ -88,12 +88,13 @@ func (a *App) saveCurrentLayout() {
 	l, err := a.lib.lib.CreateLayout(context.Background(), name, st.split, a.lib.groupID, slots)
 	if err != nil {
 		a.layoutErr = message(err)
+		a.touchDialogs()
 		return
 	}
 	a.layouts = append([]data.Layout{l}, a.layouts...)
 	a.layoutSaveOpen = false
 	a.refreshMenu()
-	a.invalidate()
+	a.touchDialogs()
 	a.toast(T("layouts.savedPrefix") + l.Name + T("frag.rq"))
 }
 
@@ -101,12 +102,12 @@ func (a *App) saveCurrentLayout() {
 func (a *App) openLayoutManage() {
 	a.layoutManageOpen = true
 	a.refreshLayouts()
-	a.invalidate()
+	a.touchDialogs()
 }
 
 func (a *App) closeLayoutManage() {
 	a.layoutManageOpen = false
-	a.invalidate()
+	a.touchDialogs()
 }
 
 func (a *App) layoutManageView() {
@@ -115,17 +116,17 @@ func (a *App) layoutManageView() {
 			dialogHeader(T("layouts.manage"), T("layouts.manageSub"), 460, a.closeLayoutManage)
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14)).Children(func() {
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-					if len(a.layouts) == 0 {
+					ui.Show(func() bool { return len(a.layouts) == 0 }, func() {
 						ui.Row().Style(s.Width(s.Fill), s.Padding(14, 12), s.Justify(s.Center)).Children(func() {
 							ui.Text(T("menu.noLayouts")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 						})
-						return
-					}
-					for _, l := range a.layouts {
-						l := l
-						a.layoutManageRow(l)
-					}
+					})
+					ui.Show(func() bool { return len(a.layouts) > 0 }, func() {
+						for _, l := range a.layouts {
+							l := l
+							a.layoutManageRow(l)
+						}
+					})
 				})
 			})
 			dialogFooter(func() {
@@ -158,7 +159,7 @@ func (a *App) askDeleteLayout(id, name string) {
 	a.lib.confirmKind = "layout"
 	a.lib.confirmID = id
 	a.lib.confirmName = name
-	a.invalidate()
+	a.touchDialogs()
 }
 
 // loadLayoutByID restores one snapshot, switching to its group first so the play
@@ -216,5 +217,9 @@ func (a *App) applyLayout(l data.Layout, slots []string) {
 	a.playerFocusAudio()
 	a.savePrefs()
 	a.refreshMenu()
-	a.invalidate()
+	a.syncPage()
+	a.touchWall()
+	a.playerChanged()
+	a.touchLib()
+	a.touchDialogs()
 }

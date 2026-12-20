@@ -27,13 +27,11 @@ import (
 // reads as the same app, not a dialog.
 func (a *App) peerTitleBand(iconName, title, sub string, closeFn func()) {
 	p := colors()
-	// TODO(mygo 1.0): .Background(a.titleFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Row().Style(s.Height(32), s.Width(s.Fill), s.Padding(0, 8), s.Gap(6), s.Align(s.Center), s.Background(a.titleFill())).DragWindow().Children(func() {
+	ui.Row().Style(s.Height(32), s.Width(s.Fill), s.Padding(0, 8), s.Gap(6), s.Align(s.Center), s.Background(func() s.Color { return a.titleFillLive() })).DragWindow().Children(func() {
 		icon(iconName, 13, p.ink)
 		ui.Text(title).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		if sub != "" {
-			// TODO(mygo 1.0): .TextColor(p.placeholder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(sub).Style(s.FontSize(11), s.TextColor(p.placeholder), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(sub).Style(s.FontSize(11), s.TextColor(func() s.Color { return colors().placeholder }), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 		}
 		ui.Spacer().DragWindow()
 		btn := func(name, tip string, danger, disabled bool, fn func()) {
@@ -96,8 +94,7 @@ func (a *App) syncInspectorWindows() {
 // the same group/source split the dialog used, filling the window so both panes
 // grow with it instead of sitting in a fixed card.
 func (a *App) manageWindowView() {
-	ui.Dynamic(func() {
-		a.beginFrame()
+	ui.DynamicOn(a.rev.lib.Get, func(int) {
 		a.manageWindowViewBody()
 	})
 }
@@ -115,8 +112,7 @@ func (a *App) manageWindowViewBody() {
 		case st.confirmOpen:
 			a.closeConfirm()
 		case st.manageTransferID != "":
-			st.manageTransferID = ""
-			a.invalidate()
+			a.closeManageTransfer()
 		case st.groupOpen:
 			a.closeGroupEditor()
 		case st.editorOpen:
@@ -155,8 +151,7 @@ func (a *App) manageWindowViewBody() {
 // wall-wide event feed that used to have a window of its own — the same history
 // with the same click-to-jump, one window less on the desktop.
 func (a *App) infoWindowView() {
-	ui.Dynamic(func() {
-		a.beginFrame()
+	ui.DynamicOn(func() int { return a.rev.player.Get() + a.rev.events.Get() }, func(int) {
 		a.infoWindowViewBody()
 	})
 }
@@ -169,23 +164,26 @@ func (a *App) infoWindowViewBody() {
 	ui.Shortcut(0, ui.KeyEscape, a.closeStreamInfo)
 	st := &a.streamInfo
 	// Only the 窗口 tab reads changing stream data; the event list repaints
-	// when the wall records something. One shared wake timer covers the
-	// refresh, however many times the view rebuilds meanwhile.
+	// when the wall records something. One named timer covers the refresh,
+	// however many times the view rebuilds meanwhile.
 	if st.open && st.auto && st.tab == infoTabWindow {
 		if time.Since(st.updated) >= time.Second {
 			st.updated = time.Now()
 		}
-		a.wakeAfter(time.Until(st.updated.Add(time.Second)))
+		a.after("info", time.Until(st.updated.Add(time.Second)), func() {
+			a.streamInfo.updated = time.Now()
+			a.touchPlayer()
+		})
 	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 		a.peerTitleBand("info", T("info.title"), T("info.subtitle"), a.closeStreamInfo)
 		a.infoTabBar()
-		if st.tab == infoTabEvents {
+		ui.Show(func() bool { return st.tab == infoTabEvents }, func() {
 			a.infoEventsPane()
-			return
-		}
-		a.infoCellPane()
+		}, func() {
+			a.infoCellPane()
+		})
 	})
 }
 
@@ -194,8 +192,7 @@ func (a *App) infoTabBar() {
 	st := &a.streamInfo
 
 	p := colors()
-	// TODO(mygo 1.0): .Background(a.titleFill()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Row().Style(s.Width(s.Fill), s.Height(30), s.Padding(0, 14), s.Gap(4), s.Align(s.Center), s.Background(a.titleFill())).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Height(30), s.Padding(0, 14), s.Gap(4), s.Align(s.Center), s.Background(func() s.Color { return a.titleFillLive() })).Children(func() {
 		tab := func(label string, idx int, badge string) {
 			active := st.tab == idx
 			attrs := []s.Attr{s.Height(22), s.Padding(0, 10), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)}
@@ -207,7 +204,7 @@ func (a *App) infoTabBar() {
 			e := ui.ButtonBase().Style(attrs...).OnClick(func() {
 				st.tab = idx
 				st.updated = time.Now()
-				a.invalidate()
+				a.touchPlayer()
 			})
 			ink := s.Palette.TextMuted
 			if active {
@@ -217,8 +214,7 @@ func (a *App) infoTabBar() {
 				ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
 					ui.Text(label).Style(s.FontSize(12), s.TextColor(ink))
 					if badge != "" {
-						// TODO(mygo 1.0): .TextColor(p.placeholder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Text(badge).Style(s.FontSize(10.5), s.TextColor(p.placeholder))
+						ui.Text(badge).Style(s.FontSize(10.5), s.TextColor(func() s.Color { return colors().placeholder }))
 					}
 				})
 			})
@@ -254,7 +250,7 @@ func (a *App) infoCellPane() {
 		ui.Spacer()
 		dialogButton(T("common.refresh"), func() {
 			st.updated = time.Now()
-			a.invalidate()
+			a.touchPlayer()
 		})
 	})
 }
@@ -266,29 +262,31 @@ func (a *App) infoEventsPane() {
 	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Padding(12, 14), s.Gap(8)).Children(func() {
 		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(2), s.Background(s.Palette.
 			Background), s.Overflow(s.Clip)).Children(func() {
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if len(a.events) == 0 {
+			ui.Show(func() bool { return len(a.events) == 0 }, func() {
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					// TODO(mygo 1.0): .TextColor(colors().placeholder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(T("events.empty")).Style(s.FontSize(12), s.TextColor(colors().placeholder))
+					ui.Text(T("events.empty")).Style(s.FontSize(12), s.TextColor(func() s.Color { return colors().placeholder }))
 				})
-				return
-			}
-			a.scrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 8), s.Gap(1)).Children(func() {
-					for i := len(a.events) - 1; i >= 0; i-- {
-						a.eventRow(a.events[i])
-					}
+			})
+			ui.Show(func() bool { return len(a.events) > 0 }, func() {
+				a.scrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(4, 8), s.Gap(1)).Children(func() {
+						for i := len(a.events) - 1; i >= 0; i-- {
+							a.eventRow(a.events[i])
+						}
+					})
 				})
 			})
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Spacer()
-			clear := dialogButton(T("events.clear"), a.clearEvents)
-			if len(a.events) == 0 {
-				// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-				clear = clear.Disabled(true).Style(ui.LiveOpacity(0.55))
-			}
+			dialogButton(T("events.clear"), a.clearEvents).
+				Disabled(func() bool { return len(a.events) == 0 }).
+				Style(ui.LiveOpacity(func() float32 {
+					if len(a.events) == 0 {
+						return 0.55
+					}
+					return 1
+				}))
 		})
 	})
 }

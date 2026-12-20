@@ -112,7 +112,7 @@ func TestMinimizePauseMenuDefaultsAndPersists(t *testing.T) {
 func TestDrawnMenuFollowsTheme(t *testing.T) {
 	l := newLibraryApp(t)
 	l.setThemeMode("cinema")
-	l.menuOpen = 0
+	l.menuOpen.Set(0)
 	tt := ui.NewTester(l.View, 1280, 800)
 	tt.Frame()
 	for _, want := range []string{"CundiPlayer", "媒体(M)", "打开多个文件…", "打开网络流…", "保存场景…", "Alt+F4"} {
@@ -142,7 +142,7 @@ func TestMenuBarHovers(t *testing.T) {
 // choosing one resizes the wall, closing the drop-down.
 func TestToolbarSplitPicker(t *testing.T) {
 	l := newLibraryApp(t)
-	l.splitOpen = true
+	l.splitOpen.Set(true)
 	tt := ui.NewTester(l.View, 1280, 800)
 	tt.Frame()
 	if !tt.HasText("64 分屏") {
@@ -156,7 +156,7 @@ func TestToolbarSplitPicker(t *testing.T) {
 	if l.playerPage.split != 16 {
 		t.Fatalf("split = %d, want 16", l.playerPage.split)
 	}
-	if l.splitOpen {
+	if l.splitOpen.Peek() {
 		t.Fatal("split drop-down stayed open after choosing a grid")
 	}
 }
@@ -239,9 +239,7 @@ func TestBareModeShowsOnlyThePicture(t *testing.T) {
 	}
 	// 添加源 lives in the window's right-click menu now; opening it over the
 	// picture-only layer proves the layer still draws the dialogs on top.
-	a.playerPage.cellMenuFor, a.playerPage.cellMenuOpen = 0, true
-	a.playerPage.cellMenuX, a.playerPage.cellMenuY = 400, 300
-	a.invalidate()
+	a.openCellMenu(0, ui.Point{X: 400, Y: 300})
 	tt.Frame()
 	if err := tt.Click("添加源…"); err != nil {
 		t.Fatalf("添加源 menu item: %v", err)

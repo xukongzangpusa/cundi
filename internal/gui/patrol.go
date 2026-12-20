@@ -29,9 +29,17 @@ func (a *App) setPatrolInterval(sec int) {
 	}
 	a.cfg.UI.PatrolInterval = conf.Duration(time.Duration(sec) * time.Second)
 	a.patrolLeft = a.patrolSeconds()
-	a.patrolAt = time.Now()
+	a.patrolAt = time.Now().Add(time.Second)
+	if a.patrolLeftSig != nil {
+		a.patrolLeftSig.Set(a.patrolLeft)
+	}
+	if a.patrol {
+		a.after("patrol", time.Second, a.tickPatrol)
+	}
 	a.savePrefs()
 	a.refreshMenu()
+	a.touchLib()
+	a.touchWall()
 	a.toast(T("msg.carouselSetPrefix") + strconv.Itoa(sec) + T("frag.seconds"))
 }
 
@@ -50,10 +58,15 @@ func (a *App) patrolLabel() string {
 func (a *App) togglePatrol() {
 	a.patrol = !a.patrol
 	a.patrolLeft = a.patrolSeconds()
-	a.patrolAt = time.Now()
+	a.patrolAt = time.Now().Add(time.Second)
+	if a.patrolLeftSig != nil {
+		a.patrolLeftSig.Set(a.patrolLeft)
+	}
 	a.refreshMenu()
-	a.invalidate()
+	a.touchLib()
+	a.touchWall()
 	if a.patrol {
+		a.after("patrol", time.Second, a.tickPatrol)
 		a.toast(T("msg.carouselStarted"))
 	} else {
 		a.toast(T("msg.carouselStopped"))
@@ -88,10 +101,11 @@ func (a *App) tickPatrol() {
 			a.patrolNextGroup()
 			a.patrolLeft = a.patrolSeconds()
 		}
+		if a.patrolLeftSig != nil {
+			a.patrolLeftSig.Set(a.patrolLeft)
+		}
 	}
-	// One shared wake for the next tick: patrolNextGroup and any other state
-	// change rebuild the view, and the rebuild re-arms this from the clock.
-	a.wakeAfter(time.Until(a.patrolAt))
+	a.after("patrol", time.Until(a.patrolAt), a.tickPatrol)
 }
 
 // patrolNextGroup selects the next group in the order 轮播管理 keeps: the
@@ -170,7 +184,7 @@ func (a *App) moveCarouselGroup(id string, delta int) {
 	list[i], list[j] = list[j], list[i]
 	a.carouselOrder = list
 	a.savePrefs()
-	a.invalidate()
+	a.touchLib()
 }
 
 // setCarouselIncluded switches one group in or out of the rotation.
@@ -184,7 +198,7 @@ func (a *App) setCarouselIncluded(id string, on bool) {
 		a.carouselOff[id] = true
 	}
 	a.savePrefs()
-	a.invalidate()
+	a.touchLib()
 }
 
 // carouselOffIDs is the stored switch-off set in a stable order, so the
@@ -204,12 +218,14 @@ func (a *App) carouselOffIDs() []string {
 // the wall keeps playing while the operator orders the groups.
 func (a *App) openCarousel() {
 	a.carouselOpen = true
-	a.invalidate()
+	a.syncCarouselWindow()
+	a.touchLib()
 }
 
 func (a *App) closeCarousel() {
 	a.carouselOpen = false
-	a.invalidate()
+	a.syncCarouselWindow()
+	a.touchLib()
 }
 
 // syncCarouselWindow turns the open flag into a window show or hide on the main
@@ -286,8 +302,7 @@ func (a *App) rememberCarouselBounds() {
 // carouselWindowView paints 轮播管理: the interval strip and start switch on top,
 // then the groups in rotation order with their 参与 ticks and 上移/下移 controls.
 func (a *App) carouselWindowView() {
-	ui.Dynamic(func() {
-		a.beginFrame()
+	ui.DynamicOn(a.rev.lib.Get, func(int) {
 		a.carouselWindowViewBody()
 	})
 }
@@ -329,16 +344,16 @@ func (a *App) carouselWindowViewBody() {
 				a.scrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 					ui.Column().Style(s.Padding(2, 2)).Children(func() {
 						list := a.carouselList()
-						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-						if len(list) == 0 {
+						ui.Show(func() bool { return len(a.carouselList()) == 0 }, func() {
 							ui.Row().Style(s.Width(s.Fill), s.Padding(18, 10), s.Justify(s.Center)).Children(func() {
 								ui.Text(T("carousel.empty")).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 							})
-							return
-						}
-						for i, id := range list {
-							a.carouselRow(id, i, len(list))
-						}
+						})
+						ui.Show(func() bool { return len(a.carouselList()) > 0 }, func() {
+							for i, id := range list {
+								a.carouselRow(id, i, len(list))
+							}
+						})
 					})
 				})
 			})
@@ -393,12 +408,12 @@ func (a *App) openCarouselInterval() {
 	a.carouselIntervalOpen = true
 	a.carouselIntervalInput = strconv.Itoa(a.patrolSeconds())
 	a.carouselIntervalErr = ""
-	a.invalidate()
+	a.touchLib()
 }
 
 func (a *App) closeCarouselInterval() {
 	a.carouselIntervalOpen = false
-	a.invalidate()
+	a.touchLib()
 }
 
 // saveCarouselInterval stores the typed pause, inside the config's 5..600 second
@@ -430,7 +445,7 @@ func (a *App) carouselIntervalView() {
 		}
 		a.carouselIntervalInput = strconv.Itoa(n)
 		a.carouselIntervalErr = ""
-		a.invalidate()
+		a.touchLib()
 	}
 	a.dialogCard(a.closeCarouselInterval, 300, func() {
 		ui.Column().Children(func() {
@@ -453,13 +468,11 @@ func (a *App) carouselIntervalView() {
 					nudge("+", T("menu.increaseSecond"), 1)
 					ui.Text(T("common.secondsUnit")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				})
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if a.carouselIntervalErr != "" {
-					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(a.carouselIntervalErr).Style(s.FontSize(11), s.TextColor(colors().danger))
-				} else {
+				ui.Show(func() bool { return a.carouselIntervalErr != "" }, func() {
+					ui.Text(func() string { return a.carouselIntervalErr }).Style(s.FontSize(11), s.TextColor(func() s.Color { return colors().danger }))
+				}, func() {
 					ui.Text(T("carousel.intervalRange")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-				}
+				})
 			})
 			dialogFooter(func() {
 				dialogButton(T("common.cancel"), a.closeCarouselInterval)

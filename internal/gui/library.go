@@ -142,6 +142,7 @@ func (a *App) reloadLibrary() {
 	if st.lib == nil {
 		return
 	}
+	defer a.touchLib()
 	// The visible list is about to be rebuilt; a pick kept from the old rows may
 	// name a source that was just edited or deleted.
 	st.picked = nil
@@ -271,10 +272,10 @@ func (a *App) rowTarget(id string) int {
 func (a *App) markLibrarySource(id string) {
 	st := &a.lib
 	if id == "" {
-		st.selected = ""
+		a.setLibSelected("")
 		return
 	}
-	st.selected = id
+	a.setLibSelected(id)
 	if st.mode == "tree" {
 		if st.members == nil {
 			a.loadMembers()
@@ -290,6 +291,7 @@ func (a *App) markLibrarySource(id string) {
 		st.sources = a.groupSources(data.GroupAllID, st.keyword)
 		a.refreshMenu()
 	}
+	a.touchLib()
 }
 
 // revealTreeRow makes one tree group show the picked row: a group already open
@@ -358,10 +360,10 @@ func (a *App) showLibraryGroup(id string) {
 		return
 	}
 	st.groupID = id
-	st.selected = ""
+	a.setLibSelected("")
 	st.sources = a.groupSources(id, st.keyword)
 	a.refreshMenu()
-	a.invalidate()
+	a.touchLib()
 }
 
 // selectLibraryGroup shows a group and loads its windows onto the wall. The
@@ -375,24 +377,12 @@ func (a *App) selectLibraryGroup(id string) {
 	a.loadGroupToWall(id)
 }
 
-// noteLibrarySearch debounces the box by a quarter second; flushLibrarySearch
-// runs the query at the start of a later pass, never while a row loop runs.
+// noteLibrarySearch debounces the box by a quarter second; the timer runs the
+// query on the main thread, never while a row loop is building the list.
 func (a *App) noteLibrarySearch() {
-	a.lib.searchAt = time.Now().Add(250 * time.Millisecond)
-	a.invalidate()
-}
-
-func (a *App) flushLibrarySearch() {
-	st := &a.lib
-	if st.searchAt.IsZero() {
-		return
-	}
-	if d := time.Until(st.searchAt); d > 0 {
-		a.wakeAfter(d)
-		return
-	}
-	st.searchAt = time.Time{}
-	a.reloadLibrary()
+	a.after("search:lib", 250*time.Millisecond, func() {
+		a.reloadLibrary()
+	})
 }
 
 func (a *App) selectedSource() *data.MediaSource {
@@ -478,7 +468,10 @@ func (a *App) loadGroupToWall(groupID string) {
 	}
 	st.audioFocus = focus
 	a.playerFocusAudio()
-	a.invalidate()
+	a.touchWall()
+	a.touchPlayer()
+	a.touchTransport()
+	a.touchLib()
 }
 
 // assignSourceToCell puts a source on a wall slot. A source already playing
@@ -676,5 +669,16 @@ func (a *App) afterLibraryChange() {
 		a.reloadManage()
 	}
 	a.refreshMenu()
-	a.invalidate()
+	a.touchWall()
+	a.touchPlayer()
+	a.touchTransport()
+}
+
+// setLibSelected records the selected source row on the model and on the signal
+// the rows bind to, so the highlight moves without rebuilding the list.
+func (a *App) setLibSelected(id string) {
+	a.lib.selected = id
+	if a.libSel != nil {
+		a.libSel.Set(id)
+	}
 }

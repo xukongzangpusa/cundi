@@ -13,11 +13,12 @@ import (
 )
 
 func (a *App) toggleTreeVisible() {
-	a.treeVisible = !a.treeVisible
-	a.animateTree(a.treeVisible)
+	show := !a.treeVisible.Peek()
+	a.treeVisible.Set(show)
+	a.animateTree(show)
 	a.savePrefs()
-	a.refreshMenu()
-	a.invalidate()
+	a.touchMenu()
+	a.touchWall()
 }
 
 // treeAnimFor is how long the play list takes to grow out of the frame or fold
@@ -30,13 +31,18 @@ const treeAnimFor = 240 * time.Millisecond
 // frame as PotPlayer's does, only smoothly. The OS owns the bounds while the
 // window is maximized or full screen, and tests run without one, so both take
 // the change at once instead.
+//
+// The split stays mounted; only its width signal travels, so the wall never
+// remounts during the slide.
 func (a *App) animateTree(show bool) {
 	w := a.win
 	if w == nil || w.IsMaximized() || w.IsFullScreen() {
+		a.libWidth.Set(clampPanelWidth(a.lib.width))
 		return
 	}
 	delta := int(math.Round(float64(clampPanelWidth(a.lib.width)+panelGripWidth) * float64(a.zoomFactor())))
 	if delta <= 0 {
+		a.libWidth.Set(clampPanelWidth(a.lib.width))
 		return
 	}
 	b := w.Bounds()
@@ -45,7 +51,7 @@ func (a *App) animateTree(show bool) {
 	// the operator toggles again before it lands.
 	wall := b.Width
 	switch {
-	case a.treeAnimOn:
+	case a.treeAnimOn.Peek():
 		wall = a.treeAnimWall
 	case !show:
 		wall = foldWall(b.Width, delta)
@@ -54,11 +60,12 @@ func (a *App) animateTree(show bool) {
 	if !show {
 		to = wall
 	}
-	a.treeAnimOn = true
+	a.treeAnimOn.Set(true)
 	a.treeAnimFrom, a.treeAnimTo, a.treeAnimWall = b.Width, to, wall
 	a.treeAnimAt = time.Now()
-	a.treeAnimWidth = a.treePanelWidth(b.Width)
-	a.invalidate()
+	a.treeAnimWidth.Set(a.treePanelWidth(b.Width))
+	a.libWidth.Set(a.treeAnimWidth.Peek())
+	a.after("treeanim", 16*time.Millisecond, a.tickTreeAnim)
 }
 
 // foldWall is the width the window has once the play list folds away: the
@@ -91,12 +98,13 @@ func (a *App) treePanelWidth(width int) float32 {
 // target and the panel takes exactly the pixels it grew by, so the pictures
 // never change size. It asks for frames until the slide lands.
 func (a *App) tickTreeAnim() {
-	if !a.treeAnimOn {
+	if !a.treeAnimOn.Peek() {
 		return
 	}
 	w := a.win
 	if w == nil || w.IsMaximized() || w.IsFullScreen() {
-		a.treeAnimOn = false
+		a.treeAnimOn.Set(false)
+		a.libWidth.Set(clampPanelWidth(a.lib.width))
 		return
 	}
 	p := float32(time.Since(a.treeAnimAt)) / float32(treeAnimFor)
@@ -111,14 +119,17 @@ func (a *App) tickTreeAnim() {
 	if width != b.Width {
 		w.SetBounds(mygo.Rectangle{X: b.X, Y: b.Y, Width: width, Height: b.Height})
 	}
-	a.treeAnimWidth = a.treePanelWidth(width)
+	tw := a.treePanelWidth(width)
+	a.treeAnimWidth.Set(tw)
+	a.libWidth.Set(tw)
 	if p >= 1 {
-		a.treeAnimOn = false
-		a.treeAnimWidth = 0
+		a.treeAnimOn.Set(false)
+		a.treeAnimWidth.Set(0)
+		a.libWidth.Set(clampPanelWidth(a.lib.width))
 		a.savePrefs()
 		return
 	}
-	a.wakeAfter(16 * time.Millisecond)
+	a.after("treeanim", 16*time.Millisecond, a.tickTreeAnim)
 }
 
 // panelGripWidth is the resize grip between the play list and the wall.

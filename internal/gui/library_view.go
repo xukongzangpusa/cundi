@@ -21,12 +21,10 @@ import (
 func (a *App) libraryPanel() {
 	st := &a.lib
 	p := colors()
-	a.flushLibrarySearch()
-	sidedSurface(st.width, func() {
+	sidedSurface(0, func() {
 		ui.Column().Style(style.Width(style.Fill)).Children(func() {
 			ui.Row().Style(style.Height(30), style.Width(style.Fill), style.Padding(0, 6), style.Gap(6), style.Align(style.Center)).Children(func() {
 				icon("grid", 13, p.ink)
-				// TODO(mygo 1.0): .TextColor(p.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("library.playlist")).Style(style.FontSize(12), style.TextColor(p.ink))
 				ui.Spacer()
 				actionIcon("refresh", T("common.refresh"), actPlain, false, func() {
@@ -35,26 +33,107 @@ func (a *App) libraryPanel() {
 				})
 			})
 		})
+		// The search box stays outside the list region, so a refresh of the rows
+		// never replaces the field while the operator is typing in it.
 		ui.Row().Style(style.Width(style.Fill), style.Padding(6, 6, 4, 6)).Children(func() {
 			a.searchInput(&st.keyword, T("library.search"), a.noteLibrarySearch)
 		})
-		a.libraryList()
-		a.libraryActions()
-		a.libraryFoot()
+		// The list, the action row and the foot follow the library revision: a
+		// reload, a group switch or a selection rebuilds only this region.
+		ui.DynamicOn(a.rev.lib.Get, func(int) {
+			a.libraryList()
+			a.libraryActions()
+			a.libraryFoot()
+		})
 	})
+}
+
+// libraryMenuBody builds the rows of the open row context menu from the row it
+// was opened on.
+func (a *App) libraryMenuBody() {
+	st := &a.lib
+	if st.menuFor == "" {
+		return
+	}
+	if gid, ok := trimPrefix(st.menuFor, "g:"); ok {
+		g := a.groupByID(gid)
+		if g == nil || g.System {
+			return
+		}
+		a.popoverItem(T("common.rename"), false, func() {
+			a.closeMenu()
+			a.openGroupEditor(g.ID, g.Name, false)
+		})
+		a.popoverItem(T("library.deleteGroup"), true, func() {
+			a.closeMenu()
+			a.askDeleteGroup(g.ID)
+		})
+		return
+	}
+	src, found := a.sourceByID(st.menuFor)
+	if !found {
+		return
+	}
+	a.popoverItem(T("library.playToCurrent"), false, func() {
+		a.closeMenu()
+		a.playSourceInCell(src.ID, a.playerPage.active)
+	})
+	a.popoverItem(T("common.edit"), false, func() {
+		a.closeMenu()
+		a.openSourceEditor(src.ID)
+	})
+	a.popoverItem(T("common.delete"), true, func() {
+		a.closeMenu()
+		a.askDeleteSource(src.ID)
+	})
+	groups := a.customGroups()
+	if len(groups) > 0 {
+		ui.Divider()
+		ui.Text(T("library.moveToGroup")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Padding(4, 10))
+		for _, g := range groups {
+			g := g
+			a.popoverItem(groupName(g), false, func() {
+				a.closeMenu()
+				if err := a.lib.lib.AppendToGroup(context.Background(), g.ID, src.ID); err != nil {
+					a.toast(message(err))
+					return
+				}
+				a.afterLibraryChange()
+				a.toast(T("library.movedToPrefix") + groupName(g) + T("frag.rq"))
+			})
+		}
+	}
+}
+
+func trimPrefix(s, p string) (string, bool) {
+	if len(s) > len(p) && s[:len(p)] == p {
+		return s[len(p):], true
+	}
+	return "", false
+}
+
+// sourceByID finds a source among the loaded rows, or in the library.
+func (a *App) sourceByID(id string) (data.MediaSource, bool) {
+	for _, s := range a.lib.sources {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	if a.lib.lib != nil {
+		if s, err := a.lib.lib.GetSource(context.Background(), id); err == nil {
+			return s, true
+		}
+	}
+	return data.MediaSource{}, false
 }
 
 func (a *App) libraryList() {
 	st := &a.lib
-
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if st.err != "" {
 		ui.Row().Style(style.Padding(10, 12)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(st.err).Style(style.FontSize(12), style.TextColor(colors().danger))
 		})
 	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if st.mode == "tree" {
 		// The tree is a virtualized list and scrolls itself, so it fills the
 		// panel directly rather than sitting inside a scroll view's column.
@@ -64,9 +143,7 @@ func (a *App) libraryList() {
 		return
 	}
 	// The prototype's two columns: a 108px group strip, then the sources of the
-	// chosen group under a small head naming it and counting them. The strip is
-	// the same fill as the panel, and rows separate by their hover and selected
-	// wells rather than by lines.
+	// chosen group under a small head naming it and counting them.
 	ui.Row().Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
 		ui.Column().Style(style.Width(108), style.Height(style.Fill), style.Background(style.Palette.Background)).Children(func() {
 			ui.Row().Style(style.Height(26), style.Width(style.Fill), style.Padding(0, 10), style.Align(style.Center)).Children(func() {
@@ -136,10 +213,6 @@ func (a *App) libraryTree() {
 		}
 		nodes = append(nodes, n)
 	}
-	// The pick wears one row even when the same source sits in several groups:
-	// the first visible copy takes it. A row inside a collapsed branch never
-	// claims the mark, or the one on screen would lose it to a hidden twin.
-	marked := false
 	tree := ui.Tree(nodes,
 		func(n libNode) string { return n.key },
 		func(n libNode) []libNode { return n.kids },
@@ -162,33 +235,32 @@ func (a *App) libraryTree() {
 				return
 			}
 			src := *n.src
-			visible := r.Expanded() || true
-			_ = visible
-			attrs := []style.Attr{style.Width(style.Fill), style.Height(22), style.Padding(0, 6), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Radius(4), style.Hover(style.Background(style.Palette.SurfaceHover))}
-			if !marked && st.selected == src.ID {
-				attrs = append(attrs, style.Background(style.Palette.Selection))
-				marked = true
-			}
-			el := ui.Row().Style(attrs...)
+			el := ui.Row().Style(style.Width(style.Fill), style.Height(22), style.Padding(0, 6), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Radius(4), style.Hover(style.Background(style.Palette.SurfaceHover)),
+				style.Dynamic(func() style.Attr {
+					if a.libSel.Get() == src.ID {
+						return style.Background(style.Palette.Selection)
+					}
+					return style.Attr{}
+				}))
 			el.Children(func() {
 				ui.Text(src.Name).Style(style.FontSize(11.5), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 			})
 			el = el.DragFrom(func() any { return sourceDrag(src.ID) })
 			sourceTip(el, src.Name, sourceAddress(src))
+			open := a.keyedBool("libmenu:"+n.key, false)
 			a.rowPointer(el, n.key,
 				func() {
-					st.selected = src.ID
+					a.setLibSelected(src.ID)
 					st.rowSrc, st.rowCell, st.rowAt = src.ID, a.playerPage.active, time.Now()
 					a.selectSourceCell(src.ID)
-					a.invalidate()
+					a.touchLib()
 				},
 				func() { a.playSourceInCell(src.ID, -1) },
 				func() {
-					st.selected = src.ID
-					st.menuFor = src.ID
-					st.menuOpen = true
-					a.invalidate()
+					a.setLibSelected(src.ID)
+					a.openLibraryMenu(n.key, open)
 				})
+			ui.PopoverBase(el, open, popoverSurface(190, func() { a.libraryMenuBody() }), ui.Placement{Side: ui.SideBottom, Align: style.Start, Offset: 2})
 		}).Expanded(a.treeOpen).TrackScroll(a.scrollState("library.tree")).Style(style.Grow(1), style.Width(style.Fill))
 	tree.Style(style.Grow(1), style.Width(style.Fill))
 }
@@ -228,18 +300,17 @@ func (a *App) libraryGroupRow(g data.MediaGroup) {
 		ui.Textf("%d", st.counts[g.ID]).Style(style.FontSize(10.5), style.TextColor(countInk))
 	})
 	// One click browses a group; only a double click plays it onto the wall.
+	open := a.keyedBool("libmenu:g:"+g.ID, false)
 	a.rowPointer(el, "g:"+g.ID,
 		func() { a.showLibraryGroup(g.ID) },
 		func() { a.showLibraryGroup(g.ID); a.loadGroupToWall(g.ID) },
 		func() {
 			if !g.System {
-				st.menuFor = "g:" + g.ID
-				a.setPop(&st.menuOpen, true)
-				a.invalidateNow()
+				a.openLibraryMenu("g:"+g.ID, open)
 			}
 		})
-	if st.menuOpen && st.menuFor == "g:"+g.ID {
-		a.groupMenuAt(el, g)
+	if !g.System {
+		ui.PopoverBase(el, open, popoverSurface(190, func() { a.libraryMenuBody() }), ui.Placement{Side: ui.SideBottom, Align: style.Start, Offset: 2})
 	}
 }
 
@@ -247,15 +318,17 @@ func (a *App) librarySourceRow(s data.MediaSource) {
 	st := &a.lib
 
 	p := colors()
-	attrs := []style.Attr{style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Radius(6), style.Hover(style.Background(p.wash))}
-	if st.selected == s.ID {
-		attrs = append(attrs, style.Background(style.Palette.SurfacePressed))
-	}
+	attrs := []style.Attr{style.Width(style.Fill), style.Height(23), style.Padding(0, 8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Radius(6), style.Hover(style.Background(p.wash)),
+		style.Dynamic(func() style.Attr {
+			if a.libSel.Get() == s.ID {
+				return style.Background(style.Palette.SurfacePressed)
+			}
+			return style.Attr{}
+		})}
 	row := ui.Row().Style(attrs...)
 	el := row.Children(func() {
 		dot(p.dotOff, 6)
 		ui.Text(s.Name).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if label := addressLabel(sourceAddress(s)); label != "" {
 			// The protocol tag is the first thing to lose when the two columns
 			// squeeze the source list: it is a hint, and a clipped "HTTP-" is
@@ -266,26 +339,23 @@ func (a *App) librarySourceRow(s data.MediaSource) {
 	})
 	el = el.DragFrom(func() any { return sourceDrag(s.ID) })
 	sourceTip(el, s.Name, sourceAddress(s))
+	open := a.keyedBool("libmenu:s:"+s.ID, false)
 	a.rowPointer(el, "s:"+s.ID,
 		func() {
 			// One click selects the row and the window showing it; the window it
 			// starts from is remembered for the double click that may follow. The list
 			// never scrolls itself here: the row is already under the pointer.
-			st.selected = s.ID
+			a.setLibSelected(s.ID)
 			st.rowSrc, st.rowCell, st.rowAt = s.ID, a.playerPage.active, time.Now()
 			a.selectSourceCell(s.ID)
-			a.invalidate()
+			a.touchLib()
 		},
 		func() { a.playSourceInCell(s.ID, -1) },
 		func() {
-			st.selected = s.ID
-			st.menuFor = s.ID
-			a.setPop(&st.menuOpen, true)
-			a.invalidateNow()
+			a.setLibSelected(s.ID)
+			a.openLibraryMenu("s:"+s.ID, open)
 		})
-	if st.menuOpen && st.menuFor == s.ID {
-		a.sourceMenuAt(el, s)
-	}
+	ui.PopoverBase(el, open, popoverSurface(190, func() { a.libraryMenuBody() }), ui.Placement{Side: ui.SideBottom, Align: style.Start, Offset: 2})
 }
 
 // ---- context menus ----
@@ -301,67 +371,24 @@ func (a *App) popoverItem(label string, danger bool, fn func()) {
 	})
 }
 
-func (a *App) closeMenu() {
-	a.setPop(&a.lib.menuOpen, false)
-	a.lib.menuFor = ""
-}
-
-func (a *App) sourceMenuAt(anchor ui.Element, s data.MediaSource) {
-	st := &a.lib
-	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep st.menuOpen in a *ui.Signal and pass it
-	ui.PopoverBase(anchor, a.boolSig(&st.menuOpen), popoverSurface(190, func() {
-		a.popoverItem(T("library.playToCurrent"), false, func() {
-			a.closeMenu()
-			a.playSourceInCell(s.ID, a.playerPage.active)
-		})
-		a.popoverItem(T("common.edit"), false, func() {
-			a.closeMenu()
-			a.openSourceEditor(s.ID)
-		})
-		a.popoverItem(T("common.delete"), true, func() {
-			a.closeMenu()
-			a.askDeleteSource(s.ID)
-		})
-		groups := a.customGroups()
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if len(groups) > 0 {
-			ui.Divider()
-			ui.Text(T("library.moveToGroup")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Padding(4, 10))
-			for _, g := range groups {
-				g := g
-				a.popoverItem(groupName(g), false, func() {
-					a.closeMenu()
-					if err := a.lib.lib.AppendToGroup(context.Background(), g.ID, s.ID); err != nil {
-						a.toast(message(err))
-						return
-					}
-					a.afterLibraryChange()
-					a.toast(T("library.movedToPrefix") + groupName(g) + T("frag.rq"))
-				})
-			}
+// openLibraryMenu opens the row context menu for key, closing any other.
+func (a *App) openLibraryMenu(key string, open *ui.Signal[bool]) {
+	a.lib.menuFor = key
+	for k, sig := range a.keyBools {
+		if len(k) >= 8 && k[:8] == "libmenu:" && k != "libmenu:"+key {
+			sig.Set(false)
 		}
-	}))
-	if !st.menuOpen {
-		st.menuFor = ""
 	}
+	open.Set(true)
 }
 
-func (a *App) groupMenuAt(anchor ui.Element, g data.MediaGroup) {
-	st := &a.lib
-	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep st.menuOpen in a *ui.Signal and pass it
-	ui.PopoverBase(anchor, a.boolSig(&st.menuOpen), popoverSurface(190, func() {
-		a.popoverItem(T("common.rename"), false, func() {
-			a.closeMenu()
-			a.openGroupEditor(g.ID, g.Name, false)
-		})
-		a.popoverItem(T("library.deleteGroup"), true, func() {
-			a.closeMenu()
-			a.askDeleteGroup(g.ID)
-		})
-	}))
-	if !st.menuOpen {
-		st.menuFor = ""
+func (a *App) closeMenu() {
+	for k, sig := range a.keyBools {
+		if len(k) >= 8 && k[:8] == "libmenu:" {
+			sig.Set(false)
+		}
 	}
+	a.lib.menuFor = ""
 }
 
 // ---- bottom actions ----
@@ -411,10 +438,8 @@ func (a *App) libraryFoot() {
 	// player's toolbar, so the window's foot reads as one band even though the
 	// two columns are built apart.
 	fill, hair := a.footChrome()
-	// TODO(mygo 1.0): .Background(fill) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Column().Style(style.Width(style.Fill), style.Background(fill)).Children(func() {
-		// TODO(mygo 1.0): .Background(hair) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Box().Style(style.Height(1), style.Width(style.Fill), style.Background(hair))
+	ui.Column().Style(style.Width(style.Fill), style.Background(func() style.Color { return fill })).Children(func() {
+		ui.Box().Style(style.Height(1), style.Width(style.Fill), style.Background(func() style.Color { return hair }))
 		ui.Row().Style(style.Height(36), style.Width(style.Fill), style.Padding(0, 10), style.Align(style.Center)).Children(func() {
 			ui.Text(label).Style(style.FontSize(10.5), style.TextColor(style.Palette.TextMuted))
 		})

@@ -131,9 +131,9 @@ func TestRememberViewSwitch(t *testing.T) {
 		t.Fatalf("defaults = split %d, %s, %s",
 			l.playerPage.split, l.themeMode(), l.scale)
 	}
-	if !l.toolbarVisible || l.treeVisible || !l.cfg.UI.TreeRight {
+	if !l.toolbarVisible || l.treeVisible.Peek() || !l.cfg.UI.TreeRight {
 		t.Fatalf("panels = toolbar %v, tree %v, right %v",
-			l.toolbarVisible, l.treeVisible, l.cfg.UI.TreeRight)
+			l.toolbarVisible, l.treeVisible.Peek(), l.cfg.UI.TreeRight)
 	}
 	tt := ui.NewTester(l.View, 1280, 800)
 	tt.Frame()
@@ -500,7 +500,7 @@ func TestHelpContactAboutDialogs(t *testing.T) {
 	tt := ui.NewTester(l.View, 1400, 900)
 
 	l.helpOpen = true
-	l.invalidate()
+	l.refreshAll()
 	tt.Frame()
 	for _, want := range []string{"使用说明", "声音只有一个出口", "Ctrl + L", "Ctrl + I", "F1", "右键", "快捷键"} {
 		if !tt.HasText(want) {
@@ -511,7 +511,7 @@ func TestHelpContactAboutDialogs(t *testing.T) {
 	l.helpOpen = false
 
 	l.contactOpen = true
-	l.invalidate()
+	l.refreshAll()
 	tt.Frame()
 	// 联系我们 carries one address and one WeChat, nothing else: the website and
 	// the phone number it used to list were placeholders nobody could reach.
@@ -528,7 +528,7 @@ func TestHelpContactAboutDialogs(t *testing.T) {
 	l.contactOpen = false
 
 	l.aboutOpen = true
-	l.invalidate()
+	l.refreshAll()
 	tt.Frame()
 	for _, want := range []string{"关于 Cundi 播放器", buildinfo.String(), "xukongzangpusa", "459685578@qq.com"} {
 		if !tt.HasText(want) {

@@ -53,7 +53,7 @@ func newLibraryApp(t *testing.T) *libraryApp {
 	})
 	// The build now folds the play list away on a fresh start; these tests are
 	// about what the panel shows, so they open it.
-	app.treeVisible = true
+	app.treeVisible.Set(true)
 	t.Cleanup(func() {
 		app.Stop()
 		_ = db.Close()
@@ -98,9 +98,9 @@ func TestLibraryPanelCollapses(t *testing.T) {
 
 	// The panel tests open the list for convenience; this one starts folded, as
 	// a fresh build does.
-	l.treeVisible = false
+	l.treeVisible.Set(false)
 	l.toggleTreeVisible()
-	if !l.treeVisible {
+	if !l.treeVisible.Peek() {
 		t.Fatal("sidebar switch did not show the play list")
 	}
 	tt := ui.NewTester(l.View, 1280, 800)
@@ -111,7 +111,7 @@ func TestLibraryPanelCollapses(t *testing.T) {
 
 	l.toggleTreeVisible()
 	tt.Frame()
-	if l.treeVisible || tt.HasText("播放列表") {
+	if l.treeVisible.Peek() || tt.HasText("播放列表") {
 		t.Fatalf("collapse button did not hide the play list\ntexts: %v", tt.Texts())
 	}
 	if !tt.HasText("1 分屏") {
@@ -504,7 +504,7 @@ func TestTreeScrollSurvivesRebuild(t *testing.T) {
 		l.addSource(t, fmt.Sprintf("源%02d", i), fmt.Sprintf("http://127.0.0.1/%d.flv", i))
 	}
 	l.reloadLibrary()
-	l.invalidate()
+	l.refreshAll()
 	tt := ui.NewTester(l.View, 1280, 800)
 	tt.Frame()
 	if _, ok := tt.Find("源00"); !ok {
@@ -515,7 +515,7 @@ func TestTreeScrollSurvivesRebuild(t *testing.T) {
 	if _, ok := tt.Find("源00"); ok {
 		t.Fatal("wheel did not scroll the play list")
 	}
-	l.invalidate()
+	l.refreshAll()
 	tt.Frame()
 	if _, ok := tt.Find("源00"); ok {
 		t.Fatal("rebuild reset the play list's scroll to the top")

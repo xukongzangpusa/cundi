@@ -97,7 +97,7 @@ func (a *App) setLangMode(value string) {
 	}
 	a.savePrefs()
 	a.refreshMenu()
-	a.invalidate()
+	a.refreshAll()
 	switch {
 	case a.langPref == string(langZh):
 		a.toast(T("msg.langSwitchedZh"))

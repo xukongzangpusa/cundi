@@ -83,8 +83,9 @@ func (a *App) setThemeMode(mode string) {
 	}
 	a.cfg.UI.Theme = mode
 	a.savePrefs()
+	a.syncTheme()
 	a.refreshMenu()
-	a.invalidate()
+	a.refreshAll()
 }
 
 // zoomFactor is the current interface scale; unknown values fall back to 适中.
@@ -117,7 +118,8 @@ func (a *App) setScale(value string) {
 		a.scale = value
 		a.savePrefs()
 		a.refreshMenu()
-		a.invalidate()
+		a.zoom.Set(a.zoomFactor())
+		a.refreshAll()
 		return
 	}
 }

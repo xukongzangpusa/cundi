@@ -126,14 +126,11 @@ type App struct {
 	// buttonsSet records that the platform was told at least once.
 	buttonsDark bool
 	buttonsSet  bool
-	// onTop is 总在最前端: the window stays above other windows. playerOrigin is
-	// where the picture area starts.
-	onTop        bool
+	// playerOrigin is where the picture area starts.
 	playerOrigin [2]float32
 	// playerAreaW is the picture area's width, read after the frame laid it out.
 	playerAreaW float32
 
-	toastText  string
 	toastUntil time.Time
 	// toastFn is the 撤销 action behind a destructive toast; it runs before the
 	// pill disappears and clears it.
@@ -148,38 +145,20 @@ type App struct {
 	// events is the event panel's ring: newest first, capped at eventLimit.
 	events []wallEvent
 	// gridSplitSeen is the split the wall last painted; a change restarts the
-	// cells' entrance slide, and gridEnter marks the frame that restarts it.
+	// cells' entrance slide through enterProg.
 	gridSplitSeen int
-	gridEnter     bool
 	// flashCell highlights the window an event jumped to; flashUntil ends it.
 	flashCell  int
 	flashUntil time.Time
 	// listedUntil ends the play list's mark on the windows a row click just
 	// selected. Zero means no row click is showing.
 	listedUntil time.Time
-	// chromeAlpha is the overlay's opacity for this frame, shared by the floating
-	// transport and the picked window's outline: the outline is up exactly while
-	// the bar is, so the wall always names its selection when the controls are
-	// on screen and clears it at the same speed.
-	chromeAlpha float32
 	// transportWidth is the width of the floating transport this frame, so its
 	// narrow layout knows what has to make room for the seek bar.
 	transportWidth float32
-	// The volume HUD replaces a sentence toast for Up/Down: which window, its
-	// level bar and the percentage, shown briefly above the transport.
-	volHUDAt    time.Time
-	volHUDCell  int
-	volHUDLevel int
 	// chromeShownAt wakes the transport for a moment after a key seek, so the
 	// arrow keys show where the film went.
 	chromeShownAt time.Time
-	// wallPointerOn and wallPointerAt track the pointer over the picture area:
-	// the transport comes up on entry, restarts its idle clock on every move,
-	// and fades once the pointer leaves or rests for a while.
-	wallPointerOn bool
-	wallPointerX  float32
-	wallPointerY  float32
-	wallPointerAt time.Time
 	// streamInfo and props are the two read-only inspectors opened from a window.
 	// 流信息 lives in its own peer window; props stays a dialog over the wall.
 	streamInfo streamInfoState
@@ -231,12 +210,10 @@ type App struct {
 	winWidth, winHeight int
 	// treeAnim* drive the play list's show/hide: the window width and the
 	// panel width travel together, so the pictures keep their size.
-	treeAnimOn    bool
 	treeAnimFrom  int
 	treeAnimTo    int
 	treeAnimWall  int
 	treeAnimAt    time.Time
-	treeAnimWidth float32
 
 	// layouts are the saved snapshots the 媒体 menu lists.
 	layouts          []data.Layout
@@ -250,23 +227,13 @@ type App struct {
 	contactOpen bool
 	aboutOpen   bool
 
-	// menuOpen is the open menu bar drop-down (-1 for none). The menus are drawn
-	// by the view, so they follow the appearance and need no native menu handle.
-	menuOpen int
-	// subMenuFor and subMenuOpen are the drop-down's nested list: the row whose
-	// children are showing, and the popover's open flag.
-	subMenuFor  string
-	subMenuOpen bool
 	// seekStepOpen edits a custom 快进/快退步长; seekStepInput is the field's text
 	// and seekStepErr what the last invalid value said.
 	seekStepOpen  bool
 	seekStepInput string
 	seekStepErr   string
-	// splitOpen is the toolbar's split picker drop-down, drawn like the menus.
-	splitOpen bool
 	// toolbarVisible and treeVisible are the 视图 menu's two checked panels.
 	toolbarVisible bool
-	treeVisible    bool
 	// importDragOver and windowDragOver track a dragged file over the import
 	// drop zone and over the window.
 	importDragOver bool
@@ -316,49 +283,104 @@ type App struct {
 	carouselIntervalInput string
 	carouselIntervalErr   string
 
-	// rev is the revision signal every window's root Dynamic follows; bump
-	// advances it and rebuilds the tree.
-	rev *ui.Signal[int]
-	// tickScheduled is kept for older call sites; the view no longer ticks.
-	tickScheduled bool
+	// ---- reactive view state ----
+	//
+	// The window's view is built once: the elements stay for the life of the
+	// window, and what changes is bound to signals. Interactive state below is a
+	// signal the widgets read and write directly; plain model fields are
+	// published to views through the revision signals in rev, whose bindings
+	// read them again when the revision changes.
+	//
+	// page is the top-level page the window shows: 0 the wall, 1 the focus layer,
+	// 2 多画面全屏, 3 播放模式. It changes only when one of those switches, and
+	// the page subtree is remade then.
+	page *ui.Signal[int]
+	// theme is the resolved appearance mode the concrete colours (stage, bars)
+	// follow; themeFor is what the window is set to.
+	theme *ui.Signal[string]
+	// zoom is the interface scale factor, handed to the window as it changes.
+	zoom *ui.Signal[float32]
+	// onTop, menuOpen, subMenuOpen, subMenuFor, splitOpen, treeVisible,
+	// treeAnimOn and treeAnimWidth are the controls' own state.
+	onTop         *ui.Signal[bool]
+	menuOpen      *ui.Signal[int]
+	subMenuOpen   *ui.Signal[bool]
+	subMenuFor    *ui.Signal[string]
+	splitOpen     *ui.Signal[bool]
+	treeVisible   *ui.Signal[bool]
+	treeAnimOn    *ui.Signal[bool]
+	treeAnimWidth *ui.Signal[float32]
+	// libWidth is the play list's width as the split holds it: the divider drags
+	// it and the slide eases it.
+	libWidth *ui.Signal[float32]
+	// libSel is the selected source row, bound by the rows' styles so selecting
+	// one never rebuilds the list.
+	libSel *ui.Signal[string]
+	// toastText is the pill's text; empty hides it. toastFn is its 撤销 action.
+	toastText *ui.Signal[string]
+	// chrome is the overlay layer's opacity, shared by the floating transport,
+	// the picked window's outline and the focus layer's bands.
+	chrome *ui.Signal[float32]
+	// clock is the toolbar clock text, ticked once a second.
+	clock *ui.Signal[string]
+	// seek is the seek bar's preview state; it ticks when the pointer's hover or
+	// drag moves so the bar and its time pill follow without a rebuild.
+	seek *ui.Signal[int]
+	// cellMenuPos is where the cell context menu opens, in window coordinates.
+	cellMenuPos *ui.Signal[ui.Point]
+	// flashCellSig and listedSig wake the cells when an event flash or the play
+	// list's mark starts or ends; their values are the deadline.
+	flashUntilSig *ui.Signal[int64]
+	listedSig     *ui.Signal[int64]
+	// dropOver is the cell a dragged play list row is over, -1 for none.
+	dropOver *ui.Signal[int]
+	// patrolLeft is the carousel's countdown in seconds.
+	patrolLeftSig *ui.Signal[int]
+	// volHUD is the level chip shown after Up/Down: its deadline and cell.
+	volHUD *ui.Signal[volHUDState]
+	// wallHover is the pointer's presence and idle clock over the picture area.
+	wallHover *ui.Signal[wallHoverState]
+	// cellHover is the wall cell the pointer is on, -1 for none.
+	cellHover *ui.Signal[int]
+	// focusHover is the focus layer's edge bands under the pointer: bit 1 top,
+	// bit 2 bottom.
+	focusHover *ui.Signal[int]
+	// enterProg is the cells' entrance slide, 1 at rest.
+	enterProg *ui.Signal[float32]
+	// areaW is the picture area's width, published for the transport sizing.
+	areaW *ui.Signal[float32]
+
+	// rev holds the revision signals of plain model state; a view region or a
+	// binding reads one and is remade or re-run when the model changes.
+	rev struct {
+		menu      *ui.Signal[int]
+		lib       *ui.Signal[int]
+		player    *ui.Signal[int]
+		wall      *ui.Signal[int]
+		transport *ui.Signal[int]
+		dialog    *ui.Signal[int]
+		events    *ui.Signal[int]
+	}
+	// timers holds each named timer's deadline, so scheduling one twice keeps
+	// only the latest.
+	timers map[string]time.Time
 	// mainCtx is the main window's context, captured as its view is made.
-	// invalidate uses it to poll for the pointer's release while a rebuild is
-	// deferred, and tests get their timers from the same place.
 	mainCtx *ui.Context
-	// pendingInv marks a rebuild asked for while a pointer button was held
-	// down; flushArmed marks the poll timer that runs it once the button is up.
-	// Rebuilding mid-press replaces the element under the pointer, so the
-	// release lands on a different node and the click never completes.
-	pendingInv bool
-	flushArmed bool
-	// pointerHeldFn overrides the OS pointer-button check in tests.
-	pointerHeldFn func() bool
 	// rowClickKey and rowClickAt remember the last list row released, so a
 	// second release on the same row counts as a double click even if the
 	// first click rebuilt the view and replaced the row's node.
 	rowClickKey string
 	rowClickAt  time.Time
-	// syncing guards syncBinds against re-entry from effects it wakes;
-	// syncAgain marks one more pass once the current one ends.
-	syncing   bool
-	syncAgain bool
 	// volSigs holds each window's volume signal, so the level slider redraws
 	// while dragging without rebuilding the tree.
 	volSigs map[*playerCell]*ui.Signal[int]
-	// seekSig ticks whenever the seek bar's hover or drag state changes, so
-	// the bar repaints in place while the pointer holds it.
-	seekSig *ui.Signal[int]
-	// invSoon marks a rebuild already queued for the end of the current event.
-	invSoon bool
-	// clockSig is the wall clock text, ticked by a timer so the clock does not
-	// need a redraw of the whole tree every second.
-	clockSig   *ui.Signal[string]
+	// clockArmed marks the clock timer as running.
 	clockArmed bool
 	// posArmed marks the local-position save timer as running.
 	posArmed bool
 	// watchArmed marks the playback watchdog timer as running.
 	watchArmed bool
-	// watchTicks counts watchdog passes; every other pass refreshes the chrome.
+	// watchTicks counts watchdog passes.
 	watchTicks int
 	// gridSeen marks the wall's first layout, so launch does not animate.
 	gridSeen bool
@@ -375,21 +397,13 @@ type App struct {
 	treeOpen *ui.Set[string]
 	// menuSigs keeps each top menu's popover open signal.
 	menuSigs map[int]*ui.Signal[bool]
-	// wakeAt is the earliest pending wakeAfter deadline, so the view keeps at
-	// most one wake timer.
-	wakeAt time.Time
-	// cellHover tracks which wall cells the pointer is over; the hover actions
-	// and the hover wash follow it.
-	cellHover    [64]bool
-	cellDropOver int
+	// cellMenuSigs keeps each wall cell's context menu open signal.
+	cellMenuSigs map[int]*ui.Signal[bool]
 	// lastClickCell and lastClickAt remember the last primary release on a
 	// cell, so a second click on it within doubleClickSpan counts as a double
 	// click even when a rebuilt tree gave the cell a new node id.
 	lastClickCell int
 	lastClickAt   time.Time
-	// focusTopHover and focusBottomHover are the focus layer's edge bands.
-	focusTopHover    bool
-	focusBottomHover bool
 	// gridEnterAt starts the cells' entrance slide when the split changes.
 	gridEnterAt time.Time
 	// volDrag tracks a press on the transport's volume bar.
@@ -402,6 +416,24 @@ type App struct {
 	seekDown  bool
 	seekCell  int
 	seekW     float32
+}
+
+// volHUDState is the volume chip's state: which window, its level and when the
+// chip goes.
+type volHUDState struct {
+	cell  int
+	level int
+	alpha float32
+	at    int64 // unix nanoseconds
+}
+
+// wallHoverState is the pointer's presence over the picture area and when it
+// last moved, in unix nanoseconds.
+type wallHoverState struct {
+	on  bool
+	at  int64
+	x   float32
+	y   float32
 }
 
 // playerCell is one slot of the wall. Each cell owns its address, stream, picture
@@ -489,9 +521,8 @@ type playerState struct {
 	// volume is the saved default level in percent for windows that have not
 	// been given their own level yet; each cell keeps its own after that.
 	volume int
-	// cellMenu is the wall cell's right-click menu, anchored on that cell.
-	cellMenuFor  int
-	cellMenuOpen bool
+	// cellMenuFor is the wall cell whose right-click menu is open.
+	cellMenuFor int
 	// cellMenuX and cellMenuY are where the press happened inside that cell, so
 	// the menu opens at the pointer rather than at the cell's corner.
 	cellMenuX, cellMenuY float32
@@ -536,8 +567,7 @@ type libraryState struct {
 	searchAt time.Time
 
 	// menuFor anchors the row's context menu, which is opened by a right click.
-	menuFor  string
-	menuOpen bool
+	menuFor string
 
 	// ---- import dialog ----
 	importOpen bool

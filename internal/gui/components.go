@@ -183,27 +183,22 @@ func popoverSurface(minWidth float32, build func()) func(ui.Element) {
 // the panel never dismisses it.
 func (a *App) dialogCard(onClose func(), width float32, build func()) ui.Element {
 	c := ui.Current()
-	sz := c.Size().Get()
+	sz := c.Size().Peek()
 	w, h := sz.Width, sz.Height
 	// Dialogs are flat sheets: a 10px corner, one hairline and a wide shadow over
 	// a deep scrim, as the prototype's auxiliary windows read.
 	radius, backdrop, blur := float32(10), style.RGBA(0, 0, 0, 0.5), float32(40)
-	key := callerKey()
-	open := a.dialogSig(key)
-	// A backdrop press or Escape closes the layer through the signal, without
-	// the app's own close path having run: clear the flag that opened the dialog
-	// so the next open starts clean instead of needing a second press.
+	// Each time the dialog is made its open signal starts true; a backdrop press
+	// or Escape closes the layer through it, without the app's own close path
+	// having run, so the watch clears the flag that opened the dialog and the
+	// dialog region drops it.
+	open := ui.NewSignal(true)
 	ui.Watch(open.Get, func(on, prev bool) {
 		if !on && prev {
 			onClose()
-			a.invalidate()
+			a.touchDialogs()
 		}
 	})
-	if !open.Peek() {
-		// The dialog was dismissed by its backdrop or Escape and is opening
-		// again: its signal starts the layer over.
-		open.Set(true)
-	}
 	ui.DialogBase(open, func(backdropEl, panel ui.Element) {
 		backdropEl.Style(style.Background(backdrop))
 		panel.Style(style.Width(width), style.MaxWidth(w-40), style.MaxHeight(h-40),
@@ -278,6 +273,24 @@ func dangerButton(label string, fn func()) ui.Element {
 // dialogInput is the dialog's single-line field: a flat 26px box with a
 // hairline, the same shape as the main window's search field, instead of the
 // theme's tall rounded control.
+// dialogInputSig is dialogInput that also hands back the signal the field is
+// bound to, so hints beside it can follow what the operator types without
+// rebuilding the dialog (which would take the focus away).
+func (a *App) dialogInputSig(value *string, placeholder string, onSubmit func()) (ui.Element, *ui.Signal[string]) {
+	sig := ui.NewSignal(*value)
+	box := ui.Box().Style(style.Width(style.Fill), style.Height(26), style.Padding(0, 8), style.Radius(ctrlRadius(2)), style.Align(style.Center), style.Justify(style.Center), style.Background(style.Palette.
+		Background), style.BorderWidth(1), style.BorderColor(style.Palette.
+		Border), style.Focused(style.BorderColor(style.Palette.Accent)))
+	box.Children(func() {
+		input := ui.TextInputBase(sig).Placeholder(placeholder).OnChange(func() { *value = sig.Peek() })
+		if onSubmit != nil {
+			input = input.OnSubmit(onSubmit)
+		}
+		input.Style(style.Width(style.Fill), style.FontSize(12))
+	})
+	return box, sig
+}
+
 func (a *App) dialogInput(value *string, placeholder string, onSubmit func()) ui.Element {
 	box := ui.Box().Style(style.Width(style.Fill), style.Height(26), style.Padding(0, 8), style.Radius(ctrlRadius(2)), style.Align(style.Center), style.Justify(style.Center), style.Background(style.Palette.
 		Background), style.BorderWidth(1), style.BorderColor(style.Palette.
@@ -310,10 +323,9 @@ func (a *App) dialogTextArea(value *string, placeholder string, height float32) 
 // pill. Width is the trigger's width.
 func (a *App) compactSelect(value *string, options []string, width float32, onChange ...func()) ui.Element {
 	p := colors()
-	// The value is often a local derived from state every pass (the pager's
-	// page size, a dialog's current pick): a fresh signal seeded from it is
-	// enough, and keeping it out of the app's bind table stops each rebuild
-	// from adding a dead entry there. Only the open state must persist.
+	// The value is often a local derived from state (the pager's page size, a
+	// dialog's current pick): a fresh signal seeded from it is enough. Only the
+	// open state must persist across the popup's own rebuilds.
 	sig := ui.NewSignal(*value)
 	sel := ui.SelectBaseOpen(sig, a.keyedBool("select:"+callerKey(), false))
 	trigger := sel.Trigger.Style(style.Width(width), style.Height(24), style.Padding(0, 8), style.Radius(ctrlRadius(2)),
@@ -341,18 +353,21 @@ func (a *App) compactSelect(value *string, options []string, width float32, onCh
 			ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
 				for _, opt := range options {
 					opt := opt
-					ink := style.Palette.Text
-					if opt == *value {
-						ink = style.Palette.Accent
-					}
+					chosen := func() bool { return sig.Get() == opt }
 					item := sel.Item(opt).Style(style.Width(style.Fill), style.Height(28), style.Padding(0, 10), style.Radius(6),
 						style.Cursor(style.CursorPointer), style.Focused(style.Background(p.wash)))
 					item.Children(func() {
 						ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-							ui.Text(opt).Style(style.FontSize(12), style.TextColor(ink), style.Grow(1), style.SingleLine(true), style.Ellipsis("…"))
-							if opt == *value {
+							ui.Text(opt).Style(style.FontSize(12), style.Grow(1), style.SingleLine(true), style.Ellipsis("…"),
+								style.Dynamic(func() style.Attr {
+									if chosen() {
+										return style.TextColor(style.Palette.Accent)
+									}
+									return style.TextColor(style.Palette.Text)
+								}))
+							ui.Show(chosen, func() {
 								icon("check", 11, style.Palette.Accent)
-							}
+							})
 						})
 					})
 				}

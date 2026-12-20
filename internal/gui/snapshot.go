@@ -67,7 +67,7 @@ func (a *App) captureCell(i int) {
 				cell.snap = ui.NewBitmap(img)
 			}
 			a.toast(T("msg.snapshotSaved") + filepath.Base(path))
-			a.invalidate()
+			a.playerChanged()
 		})
 	}()
 }

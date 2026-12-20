@@ -24,12 +24,12 @@ func (a *App) openProps(cell int) {
 	}
 	a.propsOpen = true
 	a.propsCell = cell
-	a.invalidate()
+	a.touchDialogs()
 }
 
 func (a *App) closeProps() {
 	a.propsOpen = false
-	a.invalidate()
+	a.touchDialogs()
 }
 
 func (a *App) propsView() {
@@ -47,7 +47,6 @@ func (a *App) propsView() {
 		ui.Column().Children(func() {
 			dialogHeader(T("info.windowProps"), T("info.windowPropsSub"), 420, a.closeProps)
 			ui.Column().Style(s.Padding(14), s.Gap(10)).Children(func() {
-				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for _, row := range rows {
 					ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
 						ui.Text(row[0]).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Width(74))

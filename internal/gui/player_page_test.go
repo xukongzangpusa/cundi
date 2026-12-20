@@ -338,8 +338,8 @@ func TestPlayerPlayRejects(t *testing.T) {
 		a := playerPage()
 		a.playerPage.cells[0].addr = tc.addr
 		a.playPlayerCell(0)
-		if !strings.Contains(a.toastText, tc.want) {
-			t.Errorf("addr %q toast = %q, want %q", tc.addr, a.toastText, tc.want)
+		if !strings.Contains(a.toastText.Peek(), tc.want) {
+			t.Errorf("addr %q toast = %q, want %q", tc.addr, a.toastText.Peek(), tc.want)
 		}
 		if a.playerPage.cells[0].state != cellEmpty {
 			t.Errorf("addr %q state = %v, want empty (no pull started)", tc.addr, a.playerPage.cells[0].state)
@@ -355,7 +355,7 @@ func TestPlayerMaxStreamsGates(t *testing.T) {
 	a.playerPage.cells[0].state = cellPlaying
 	a.playerPage.cells[1].addr = "http://127.0.0.1:1/live.flv"
 	a.playPlayerCell(1)
-	if !strings.Contains(a.toastText, "解码上限") {
+	if !strings.Contains(a.toastText.Peek(), "解码上限") {
 		t.Fatalf("toast = %q, want 解码上限", a.toastText)
 	}
 	if a.playerPage.cells[1].state != cellEmpty {
@@ -450,7 +450,7 @@ func TestPlayerCellAudioControl(t *testing.T) {
 			}
 			// Global off: inert but holding the value the operator chose.
 			a.playerPage.audioOn = false
-			a.invalidate()
+			a.refreshAll()
 			tt.Frame()
 			off, found := tt.AccessByRole(ui.RoleButton, name)
 			if !found || !off.Disabled {
@@ -461,7 +461,7 @@ func TestPlayerCellAudioControl(t *testing.T) {
 			}
 			// Global on: usable again, same value.
 			a.playerPage.audioOn = true
-			a.invalidate()
+			a.refreshAll()
 			tt.Frame()
 			on, found := tt.AccessByRole(ui.RoleButton, name)
 			if !found || on.Disabled {

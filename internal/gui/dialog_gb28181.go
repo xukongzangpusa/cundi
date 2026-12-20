@@ -69,13 +69,13 @@ func (a *App) openGB28181Stream() {
 			}
 		}
 	}
-	a.invalidate()
+	a.touchDialogs()
 }
 
 func (a *App) closeGB28181Stream() {
 	a.gb.open = false
 	a.gb.err = ""
-	a.invalidate()
+	a.touchDialogs()
 }
 
 // gbStreamView is the form: four device fields, the media transport, and the two
@@ -105,22 +105,18 @@ func (a *App) gbStreamView() {
 				fieldLabel(T("gb.transport"))
 				a.compactSelect(&st.transport, []string{"UDP", "TCP"}, 120)
 				fieldLabel(T("gb.recvIp"))
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if len(st.recvIPs) == 0 {
-					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(T("gb.noRecvIp")).Style(style.FontSize(11.5), style.TextColor(colors().danger))
-				} else {
+				ui.Show(func() bool { return len(st.recvIPs) == 0 }, func() {
+					ui.Text(T("gb.noRecvIp")).Style(style.FontSize(11.5), style.TextColor(func() style.Color { return colors().danger }))
+				}, func() {
 					a.compactSelect(&st.recvIP, st.recvIPs, 220)
-				}
+				})
 				dialogField(T("gb.recvPort"), func() {
 					a.dialogInput(&st.recvPort, "0", a.applyGB28181Stream)
 				})
 				ui.Text(T("gb.recvPortHint")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Width(500))
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if st.err != "" {
-					// TODO(mygo 1.0): .TextColor(colors().danger) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(st.err).Style(style.FontSize(12), style.TextColor(colors().danger))
-				}
+				ui.Show(func() bool { return st.err != "" }, func() {
+					ui.Text(func() string { return st.err }).Style(style.FontSize(12), style.TextColor(func() style.Color { return colors().danger }))
+				})
 			})
 			dialogFooter(func() {
 				dialogButton(T("common.cancel"), a.closeGB28181Stream)
@@ -140,11 +136,12 @@ func (a *App) applyGB28181Stream() {
 	cfg, problem := gbConfigFromForm(st)
 	if problem != "" {
 		st.err = problem
-		a.invalidate()
+		a.touchDialogs()
 		return
 	}
 	raw := cfg.URL()
 	st.open = false
+	a.touchDialogs()
 	// The form is what 播放 used, so it is what the next start reopens with.
 	a.prefsDirty, a.prefsAt = true, time.Now()
 

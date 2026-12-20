@@ -108,7 +108,7 @@ func TestEventsTabClearReturnsToEmpty(t *testing.T) {
 		t.Fatalf("empty tab missing 暂无事件\ntexts: %v", tt.Texts())
 	}
 	l.addEvent(eventWarn, 0, "窗口 1 · 大堂：开始第 1 次重连")
-	l.invalidate()
+	l.refreshAll()
 	tt.Frame()
 	if tt.HasText("暂无事件") || !tt.HasText("开始第 1 次重连") {
 		t.Fatalf("event not shown\ntexts: %v", tt.Texts())

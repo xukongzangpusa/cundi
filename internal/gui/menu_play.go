@@ -48,7 +48,6 @@ func (a *App) toggleAutoPlay() {
 	a.autoPlay = !a.autoPlay
 	a.savePrefs()
 	a.refreshMenu()
-	a.invalidate()
 	if a.autoPlay {
 		a.toast(T("msg.autoPlayOn"))
 	} else {
@@ -74,7 +73,6 @@ func (a *App) toggleLowLatency() {
 	}
 	a.savePrefs()
 	a.refreshMenu()
-	a.invalidate()
 	if a.lowLatency {
 		a.toast(T("msg.lowLatencyOn"))
 	} else {
@@ -89,7 +87,7 @@ func (a *App) toggleMinimizePause() {
 	}
 	a.savePrefs()
 	a.refreshMenu()
-	a.invalidate()
+	a.playerChanged()
 	if a.minimizePause {
 		a.toast(T("msg.minimizePauseOn"))
 	} else {
@@ -163,7 +161,8 @@ func (a *App) stopAllCells() {
 		a.stopPlayerCell(i)
 	}
 	a.refreshMenu()
-	a.invalidate()
+	a.playerChanged()
+	a.touchWall()
 	a.toast(T("msg.allStopped"))
 }
 
@@ -177,6 +176,6 @@ func (a *App) muteCurrentCell() {
 	a.playerPage.audioFocus = -1
 	a.playerFocusAudio()
 	a.refreshMenu()
-	a.invalidate()
+	a.playerChanged()
 	a.toast(T("msg.allMuted"))
 }

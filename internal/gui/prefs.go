@@ -183,7 +183,7 @@ func (a *App) prefs() prefsDoc {
 		ListMode:       a.lib.mode,
 		ManagePageSize: a.lib.manageSize,
 		Split:          a.playerPage.split,
-		TreeVisible:    a.treeVisible,
+		TreeVisible:    a.treeVisible.Peek(),
 		TreePanelWidth: a.lib.width,
 		PatrolInterval: a.patrolSeconds(),
 		TreeOpen:       open,
@@ -401,9 +401,12 @@ func (a *App) loadPrefs() {
 	if p.Active != nil && *p.Active >= 0 && *p.Active < a.playerPage.split {
 		a.playerPage.active = *p.Active
 	}
-	a.treeVisible = p.TreeVisible
+	a.treeVisible.Set(p.TreeVisible)
 	if p.TreePanelWidth > 0 {
 		a.lib.width = clampPanelWidth(p.TreePanelWidth)
+	}
+	if a.libWidth != nil {
+		a.libWidth.Set(a.lib.width)
 	}
 	if p.PatrolInterval >= 5 && p.PatrolInterval <= 600 {
 		a.cfg.UI.PatrolInterval = conf.Duration(time.Duration(p.PatrolInterval) * time.Second)
@@ -437,12 +440,10 @@ func (a *App) WindowSize() (int, int) {
 // the operator's window plus or minus the chrome. It compares before writing so
 // a still window costs nothing, and skips maximized and full-screen windows,
 // whose page is the screen and not a size worth coming back to.
-func (a *App) rememberWindowSize() {
-	c := ui.Current()
-	if a.win == nil || a.treeAnimOn || a.win.IsMaximized() || a.win.IsFullScreen() || a.win.IsMinimized() {
+func (a *App) rememberWindowSizeAt(sz ui.Size) {
+	if a.win == nil || a.treeAnimOn.Peek() || a.win.IsMaximized() || a.win.IsFullScreen() || a.win.IsMinimized() {
 		return
 	}
-	sz := c.Size().Get()
 	width, height := sz.Width, sz.Height
 	if width < 320 || height < 240 {
 		return
@@ -460,6 +461,12 @@ func (a *App) rememberWindowSize() {
 func (a *App) savePrefs() {
 	a.prefsDirty = true
 	a.prefsAt = time.Now()
+	if a.win == nil {
+		// Headless tests read the row back at once.
+		a.flushPrefs()
+		return
+	}
+	a.after("prefs", 400*time.Millisecond, a.flushPrefs)
 }
 
 // flushPrefs writes the document when the debounce elapsed. Without a window
@@ -470,9 +477,7 @@ func (a *App) flushPrefs() {
 	}
 	if a.win != nil {
 		if wait := 400*time.Millisecond - time.Since(a.prefsAt); wait > 0 {
-			// One shared wake: the view may rebuild many times during the
-			// debounce (playback, hover) and each rebuild must not add a timer.
-			a.wakeAfter(wait)
+			a.after("prefs", wait, a.flushPrefs)
 			return
 		}
 	}
@@ -493,6 +498,7 @@ func (a *App) writePrefs() {
 	}
 	if _, err := a.lib.lib.SaveSettings(context.Background(), string(doc)); err != nil {
 		a.lib.err = message(err)
+		a.touchLib()
 	}
 }
 
