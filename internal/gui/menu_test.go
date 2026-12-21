@@ -108,16 +108,32 @@ func TestMinimizePauseMenuDefaultsAndPersists(t *testing.T) {
 // the frame keeps only the bar itself.
 // TestDrawnMenuFollowsTheme opens 媒体 and checks the drop-down is drawn by the
 // view: the native menu never followed the appearance, which is why the window
-// now hides its system title bar and paints both rows.
+// now hides its system title bar and paints both rows. The drop-down itself is
+// a flyout now, a window of its own that the headless Tester cannot show, so
+// this checks the bar and the menu's data instead.
 func TestDrawnMenuFollowsTheme(t *testing.T) {
 	l := newLibraryApp(t)
 	l.setThemeMode("cinema")
 	l.menuOpen.Set(0)
 	tt := ui.NewTester(l.View, 1280, 800)
 	tt.Frame()
-	for _, want := range []string{"CundiPlayer", "媒体(M)", "打开多个文件…", "打开网络流…", "保存场景…", "Alt+F4"} {
+	for _, want := range []string{"CundiPlayer", "媒体(M)", "播放(P)", "视图(V)", "外观", "语言", "帮助(H)"} {
 		if !tt.HasText(want) {
-			t.Errorf("drawn menu missing %q\ntexts: %v", want, tt.Texts())
+			t.Errorf("drawn menu bar missing %q\ntexts: %v", want, tt.Texts())
+		}
+	}
+	// The drop-down's rows live in the flyout; check the data the flyout draws.
+	items := l.menuBar()[0].items
+	for _, want := range []string{"打开多个文件…", "打开网络流…", "保存场景…"} {
+		found := false
+		for _, it := range items {
+			if it.label == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("media menu missing %q\nitems: %v", want, menuLabels(l.menuBar()))
 		}
 	}
 	shot(t, tt, "menu-media-dark")

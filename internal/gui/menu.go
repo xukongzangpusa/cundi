@@ -6,6 +6,7 @@
 package gui
 
 import (
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -107,8 +108,7 @@ func (a *App) menuBarView() {
 		ui.Row().Style(s.Height(24), s.Width(s.Fill), s.Padding(0, bar.Right+8, 0, bar.Left+10), s.Gap(2), s.Align(s.Center)).Children(func() {
 			for i, g := range groups {
 				i, g := i, g
-				open := a.menuPopSig(i)
-				active := func() bool { return a.menuOpen.Get() == i }
+				active := func() bool { return a.menuOpen.Get() == i && a.menuFlyoutActive() }
 				btn := ui.ButtonBase().Style(
 					s.Height(22), s.Padding(0, 10), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer),
 					s.Hover(s.Background(colors().wash)),
@@ -119,17 +119,14 @@ func (a *App) menuBarView() {
 						return s.Attr{}
 					}))
 				btn = btn.OnClick(func() {
-					if open.Peek() {
-						a.menuOpen.Set(-1)
-						open.Set(false)
+					if active() {
+						// The same menu: close its flyout.
+						a.closeMenuFlyout()
 					} else {
-						for j, sig := range a.menuSigs {
-							if j != i {
-								sig.Set(false)
-							}
-						}
+						// Another menu or none: close what is open, open this one.
+						a.closeMenuFlyout()
 						a.menuOpen.Set(i)
-						open.Set(true)
+						a.openMenuFlyout(i, btn)
 					}
 				}).Children(func() {
 					ui.Text(g.label).Style(s.FontSize(12), s.Hover(s.TextColor(s.Palette.Text)),
@@ -144,30 +141,118 @@ func (a *App) menuBarView() {
 							Accent.Alpha(0.8))).IgnoreInput(true)
 					})
 				})
-				// The drop-down's contents follow the menu revision: ticks and
-				// labels rebuild in place, the anchor stays put.
-				ui.PopoverBase(btn, open, popoverSurface(190, func() {
-					ui.DynamicOn(a.rev.menu.Get, func(int) {
-						a.menuDrop(a.menuBar()[i].items)
-					})
-				}))
-				// A popover dismissed by a press outside or Escape closes the menu
-				// index too, without replacing the button under the pointer.
-				ui.Watch(open.Get, func(on, prev bool) {
-					if !on && prev {
-						a.menuOpen.Update(func(cur int) int {
-							if cur == i {
-								return -1
-							}
-							return cur
-						})
-						a.subMenuOpen.Set(false)
-					}
-				})
 			}
 			ui.Spacer().DragWindow()
 		})
 	})
+}
+
+// menuFlyoutActive reports whether the menu bar drop-down flyout is open.
+func (a *App) menuFlyoutActive() bool {
+	return a.menuFlyout != nil && !a.menuFlyout.IsDestroyed()
+}
+
+// openMenuFlyout creates the drop-down flyout for the menu at index i, anchored
+// on the menu button. The flyout is a window of its own, so it extends beyond
+// the main window's edges and the work area decides where it goes, as a menu
+// does. FitContent sizes it to its contents; Focusable takes the keyboard and
+// closes on a press outside or Escape, as a menu does.
+func (a *App) openMenuFlyout(i int, anchor ui.Element) {
+	if a.win == nil {
+		return
+	}
+	b := anchor.Bounds()
+	a.menuFlyout = mygo.NewFlyout(mygo.FlyoutOptions{
+		Parent:     a.win,
+		Anchor:     mygo.Rectangle{X: int(b.X), Y: int(b.Y), Width: int(b.W), Height: int(b.H)},
+		Placement:  mygo.PlacementBottomStart,
+		Gap:        2,
+		FitContent: true,
+		Focusable:  true,
+		Shadow:     true,
+		Content:    ui.View(func() { a.menuFlyoutView(i) }),
+	})
+	a.menuFlyout.OnClosed(func() {
+		a.menuFlyout = nil
+		// The sub-menu flyout is owned by this one and closes with it.
+		a.subMenuFlyout = nil
+		a.subMenuOpen.Set(false)
+		a.subMenuFor.Set("")
+	})
+}
+
+// closeMenuFlyout closes the open drop-down flyout, if any.
+func (a *App) closeMenuFlyout() {
+	if a.menuFlyoutActive() {
+		a.menuFlyout.Close()
+	}
+	a.menuOpen.Set(-1)
+}
+
+// menuFlyoutView paints the drop-down's contents in the flyout's own window:
+// the same surface, hairline and shadow as the popover it replaces, so the
+// appearance carries over. The contents follow the menu revision: ticks and
+// labels rebuild in place as state changes.
+func (a *App) menuFlyoutView(i int) {
+	c := ui.Current()
+	c.SetTheme(themeFor(a.effectiveMode()))
+	c.SetZoom(a.zoomFactor())
+	c.SetMenuPresentation(ui.PopoverMenus)
+	c.Root().Style(s.Background(s.Transparent))
+	popoverSurface(190, func() {
+		ui.DynamicOn(a.rev.menu.Get, func(int) {
+			a.menuDrop(a.menuBar()[i].items)
+		})
+	})(ui.Column().Style(s.Width(s.Fill)))
+}
+
+// openSubMenuFlyout creates the sub-menu flyout beside the parent row, owned by
+// the menu bar drop-down flyout so it closes with it. FitContent sizes it to
+// its contents.
+func (a *App) openSubMenuFlyout(parentItem ui.Element, children []menuEntry) {
+	if !a.menuFlyoutActive() {
+		return
+	}
+	if a.subMenuFlyout != nil && !a.subMenuFlyout.IsDestroyed() {
+		a.subMenuFlyout.Close()
+	}
+	b := parentItem.Bounds()
+	a.subMenuFlyout = mygo.NewFlyout(mygo.FlyoutOptions{
+		Parent:     a.menuFlyout,
+		Anchor:     mygo.Rectangle{X: int(b.X), Y: int(b.Y), Width: int(b.W), Height: int(b.H)},
+		Placement:  mygo.PlacementRightStart,
+		Gap:        2,
+		FitContent: true,
+		Shadow:     true,
+		Content:    ui.View(func() { a.subMenuFlyoutView(children) }),
+	})
+	a.subMenuFlyout.OnClosed(func() {
+		a.subMenuFlyout = nil
+		a.subMenuOpen.Set(false)
+		a.subMenuFor.Set("")
+	})
+}
+
+// closeSubMenuFlyout closes the open sub-menu flyout, if any.
+func (a *App) closeSubMenuFlyout() {
+	if a.subMenuFlyout != nil && !a.subMenuFlyout.IsDestroyed() {
+		a.subMenuFlyout.Close()
+	}
+	a.subMenuOpen.Set(false)
+	a.subMenuFor.Set("")
+}
+
+// subMenuFlyoutView paints the sub-menu's contents in its own window, the same
+// surface as the parent drop-down.
+func (a *App) subMenuFlyoutView(children []menuEntry) {
+	c := ui.Current()
+	c.SetTheme(themeFor(a.effectiveMode()))
+	c.SetZoom(a.zoomFactor())
+	c.SetMenuPresentation(ui.PopoverMenus)
+	c.Root().Style(s.Background(s.Transparent))
+	popoverSurface(150, func() {
+		a.menuItems(children, false)
+	})(ui.Column().Style(s.Width(s.Fill)))
 }
 
 // titleFill is the brand strip's face: the frame colour on the dressed looks,
@@ -327,41 +412,38 @@ func (a *App) menuItems(items []menuEntry, manageSub bool) {
 					attrs = append(attrs, s.Cursor(s.CursorPointer))
 				}
 				item := ui.ButtonBase().Style(attrs...).Disabled(it.disabled)
-				item = item.OnHover(func(in bool) {
-					// Pointing at a parent row opens its list; pointing at any other
-					// row closes it. The list itself is drawn by a nested menuItems,
-					// which never touches this state.
-					if !in || !manageSub || it.disabled {
-						return
-					}
-					if parent && (a.subMenuFor.Peek() != it.label || !a.subMenuOpen.Peek()) {
-						a.subMenuFor.Set(it.label)
-						a.subMenuOpen.Set(true)
-					} else if !parent && a.subMenuFor.Peek() != "" {
-						a.subMenuFor.Set("")
-						a.subMenuOpen.Set(false)
-					}
-				})
+			item = item.OnHover(func(in bool) {
+				// Pointing at a parent row opens its list; pointing at any other
+				// row closes it. The list is a flyout of its own, owned by the
+				// drop-down, which closes it as it closes.
+				if !in || !manageSub || it.disabled {
+					return
+				}
+				if parent && (a.subMenuFor.Peek() != it.label || !a.subMenuOpen.Peek()) {
+					a.subMenuFor.Set(it.label)
+					a.subMenuOpen.Set(true)
+					a.openSubMenuFlyout(item, it.children)
+				} else if !parent && a.subMenuFor.Peek() != "" {
+					a.subMenuFor.Set("")
+					a.subMenuOpen.Set(false)
+					a.closeSubMenuFlyout()
+				}
+			})
 				if !it.disabled {
 					if parent {
 						item = item.OnClick(func() {
 							a.subMenuFor.Set(it.label)
 							a.subMenuOpen.Set(true)
 						})
-					} else {
-						fn := it.onClick
-						item = item.OnClick(func() {
-							a.menuOpen.Set(-1)
-							for _, sig := range a.menuSigs {
-								sig.Set(false)
-							}
-							a.subMenuFor.Set("")
-							a.subMenuOpen.Set(false)
-							if fn != nil {
-								fn()
-							}
-						})
-					}
+				} else {
+					fn := it.onClick
+					item = item.OnClick(func() {
+						a.closeMenuFlyout()
+						if fn != nil {
+							fn()
+						}
+					})
+				}
 				}
 				item.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -384,18 +466,8 @@ func (a *App) menuItems(items []menuEntry, manageSub bool) {
 							ui.Text("▸").Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 						}
 					})
-				})
-				if parent {
-					ui.Show(func() bool {
-						return a.subMenuOpen.Get() && a.subMenuFor.Get() == it.label
-					}, func() {
-						ui.PopoverBase(item, a.subMenuOpen, func(panel ui.Element) {
-							popoverSurface(150, func() { a.menuItems(it.children, false) })(panel)
-							panel.Style(s.MarginStart(2))
-						}, ui.Placement{Side: ui.SideRight, Align: s.Start, Offset: 2})
-					})
-				}
-			}
+			})
 		}
+	}
 	})
 }

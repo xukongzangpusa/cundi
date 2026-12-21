@@ -287,6 +287,12 @@ type App struct {
 	carouselWin                                *mygo.Window
 	carouselShown                              bool
 	carouselX, carouselY, carouselW, carouselH int
+	// menuFlyout is the open menu bar drop-down, a window of its own so it
+	// can extend beyond the main window's edges as a menu does; nil while
+	// closed. subMenuFlyout is the open sub-menu, owned by menuFlyout so it
+	// closes with it.
+	menuFlyout    *mygo.Window
+	subMenuFlyout *mygo.Window
 	// carouselIntervalOpen edits a custom rotation pause: carouselIntervalInput
 	// is the field's text and carouselIntervalErr what the last invalid value said.
 	carouselIntervalOpen  bool
