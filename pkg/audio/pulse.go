@@ -57,7 +57,7 @@ func loadPulse() error {
 	pulseLoad.Do(func() {
 		lib, err := purego.Dlopen("libpulse-simple.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 		if err != nil {
-			pulseErr = fmt.Errorf("audio: 未找到 PulseAudio 输出库（libpulse-simple.so.0）: %w", err)
+			pulseErr = fmt.Errorf("%w: libpulse-simple.so.0: %v", ErrLibraryMissing, err)
 			return
 		}
 		purego.RegisterLibFunc(&paSimpleNew, lib, "pa_simple_new")
@@ -144,7 +144,7 @@ func OpenWithLatency(d time.Duration) (*Device, error) {
 	s := paSimpleNew(nil, cstr("Cundi"), paStreamPlayback, nil, cstr("playback"), &spec, nil, unsafe.Pointer(&attr), &code)
 	if s == 0 {
 		dv.pin.Unpin()
-		return nil, fmt.Errorf("audio: 打开音频设备失败（PulseAudio：%s）", paStrerror(code))
+		return nil, fmt.Errorf("%w: PulseAudio: %s", ErrDeviceOpen, paStrerror(code))
 	}
 	dv.s = s
 	go dv.pump()
@@ -287,7 +287,7 @@ func (d *Device) Close() error {
 		d.mu.Unlock()
 		return err
 	case <-timer.C:
-		return fmt.Errorf("audio: 关闭 PulseAudio 输出超时（等待 pump 退出超过 %s）", timeout)
+		return fmt.Errorf("%w: waiting for pump to exit after %s", ErrCloseTimeout, timeout)
 	}
 }
 
@@ -336,7 +336,7 @@ func (d *Device) pump() {
 		if r < 0 {
 			// Stop on write failure and wake writers with the recorded error.
 			if d.writeErr == nil {
-				d.writeErr = fmt.Errorf("audio: 写入音频设备失败（PulseAudio：%s）", paStrerror(code))
+				d.writeErr = fmt.Errorf("%w: PulseAudio: %s", ErrWrite, paStrerror(code))
 			}
 			d.closed = true
 			d.queue = nil

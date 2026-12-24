@@ -11,7 +11,10 @@
 // which is what a multi-cell grid wants.
 package audio
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 // Sink is one output device handle, playing interleaved 16-bit stereo PCM at
 // SampleRate. Several sinks play at once; the OS mixer combines them.
@@ -32,9 +35,17 @@ type Sink interface {
 	Close() error
 }
 
-// ErrClosed is returned when writing to a closed sink.
-var ErrClosed = errClosed{}
+// Errors this package answers. Callers can match them with errors.Is and map
+// them to localized UI text without parsing English prose.
+var (
+	ErrClosed         = errClosed{}
+	ErrDeviceOpen     = errors.New("audio: device open failed")
+	ErrDevicePrepare  = errors.New("audio: device buffer prepare failed")
+	ErrLibraryMissing = errors.New("audio: output library missing")
+	ErrCloseTimeout   = errors.New("audio: close timeout")
+	ErrWrite          = errors.New("audio: device write failed")
+)
 
 type errClosed struct{}
 
-func (errClosed) Error() string { return "audio: 输出已关闭" }
+func (errClosed) Error() string { return "audio: output closed" }

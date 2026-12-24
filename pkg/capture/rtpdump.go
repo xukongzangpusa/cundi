@@ -8,7 +8,7 @@ package capture
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
+	"fmt"
 )
 
 // parseRTPDump reads the Wireshark "RTPDump" export: a text magic line, a
@@ -22,7 +22,7 @@ func parseRTPDump(data []byte, info *Info) ([]record, error) {
 	}
 	off := lineEnd + 1
 	if off+16 > len(data) {
-		return nil, errors.New("capture: rtpdump 文件头不完整")
+		return nil, fmt.Errorf("%w: rtpdump header incomplete", ErrMalformed)
 	}
 	off += 16
 

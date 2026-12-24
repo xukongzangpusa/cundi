@@ -23,7 +23,7 @@ import (
 	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
 
-	"github.com/xukongzangpusa/cundi/internal/crash"
+	"github.com/xukongzangpusa/cundi/pkg/crash"
 )
 
 // whepMaxAnswer bounds the SDP answer an endpoint may send. A WHEP answer is a

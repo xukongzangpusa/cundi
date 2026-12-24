@@ -14,8 +14,8 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/xukongzangpusa/cundi/internal/audio"
-	"github.com/xukongzangpusa/cundi/internal/crash"
+	"github.com/xukongzangpusa/cundi/pkg/audio"
+	"github.com/xukongzangpusa/cundi/pkg/crash"
 )
 
 // dockShell is the capsule every kind of window floats: two quiet rows on the
@@ -894,7 +894,7 @@ func (a *App) syncPlayerCellAudio(cell *playerCell) {
 				}
 				if err != nil {
 					cell.audio = false
-					a.toast(T("err.audioDeviceOpen") + message(err))
+					a.toast(message(err))
 					a.playerChanged()
 					a.refreshMenu()
 					return

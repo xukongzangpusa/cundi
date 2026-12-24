@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xukongzangpusa/cundi/internal/capture"
+	"github.com/xukongzangpusa/cundi/pkg/capture"
 )
 
 // TestReportCaptureShowsSummaryAndProblems: opening a capture must leave a

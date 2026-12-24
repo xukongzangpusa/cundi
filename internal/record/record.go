@@ -17,7 +17,7 @@ import (
 
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
 
-	"github.com/xukongzangpusa/cundi/internal/crash"
+	"github.com/xukongzangpusa/cundi/pkg/crash"
 	"github.com/xukongzangpusa/cundi/internal/player"
 )
 

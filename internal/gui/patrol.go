@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/xukongzangpusa/cundi/internal/conf"
+	"github.com/xukongzangpusa/cundi/pkg/conf"
 )
 
 // patrolIntervals are the rotation pauses 轮播管理 offers, inside the config's

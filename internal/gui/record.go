@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/xukongzangpusa/cundi/internal/crash"
+	"github.com/xukongzangpusa/cundi/pkg/crash"
 	"github.com/xukongzangpusa/cundi/internal/record"
 )
 

@@ -13,7 +13,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/xukongzangpusa/cundi/internal/crash"
+	"github.com/xukongzangpusa/cundi/pkg/crash"
 )
 
 // mediaIdle is how long the media socket may stay silent before the session

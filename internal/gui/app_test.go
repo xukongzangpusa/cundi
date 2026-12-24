@@ -15,7 +15,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/xukongzangpusa/cundi/internal/conf"
+	"github.com/xukongzangpusa/cundi/pkg/conf"
 )
 
 // TestFadeTakesAQuarterSecond: the control bar's fade is measured on the clock,

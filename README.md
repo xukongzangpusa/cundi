@@ -337,10 +337,11 @@ long-running walls should prune these folders by hand.
 | `internal/player` | FFmpeg demux/decode, audio clock, stream information, packet sink for recording |
 | `internal/pull` | HTTP-FLV / WS-FLV / HLS / RTMP / RTSP / WHEP pulls, repackaged as FLV |
 | `internal/record` | fMP4 recording: one file per hour, FLAC audio, parameter-change rotation |
-| `internal/crash` | daily log, panic capture and Windows minidumps |
-| `internal/audio` | Windows waveOut and Linux PulseAudio output, no cgo |
 | `internal/data` | SQLite media library, groups, layouts, preferences |
-| `internal/conf` | configuration file and defaults |
+| `pkg/crash` | daily log, panic capture, crash.log and Windows minidumps |
+| `pkg/capture` | pcap / pcapng / rtpdump playback, PS and bare RTP H.264/H.265 reconstruction |
+| `pkg/audio` | Windows waveOut and Linux PulseAudio output, no cgo |
+| `pkg/conf` | configuration file and defaults |
 
 ## Testing
 

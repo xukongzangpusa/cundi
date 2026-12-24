@@ -130,7 +130,7 @@ func OpenWithLatency(d time.Duration) (*Device, error) {
 		uintptr(unsafe.Pointer(&handle)), waveMapper,
 		uintptr(unsafe.Pointer(&format)), 0, 0, 0,
 	); r != 0 {
-		return nil, fmt.Errorf("audio: 打开音频设备失败（waveOutOpen 代码 %d）", r)
+		return nil, fmt.Errorf("%w: waveOutOpen code %d", ErrDeviceOpen, r)
 	}
 	dv.handle = handle
 
@@ -146,7 +146,7 @@ func OpenWithLatency(d time.Duration) (*Device, error) {
 			dv.handle, uintptr(unsafe.Pointer(&dv.hdrs[i])), unsafe.Sizeof(waveHdr{}),
 		); r != 0 {
 			dv.close()
-			return nil, fmt.Errorf("audio: 准备输出缓冲失败（代码 %d）", r)
+			return nil, fmt.Errorf("%w: waveOutPrepareHeader code %d", ErrDevicePrepare, r)
 		}
 	}
 	go dv.pump()

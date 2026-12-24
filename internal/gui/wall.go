@@ -19,7 +19,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/xukongzangpusa/cundi/internal/capture"
+	"github.com/xukongzangpusa/cundi/pkg/capture"
 	"github.com/xukongzangpusa/cundi/internal/pull"
 )
 

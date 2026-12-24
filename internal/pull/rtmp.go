@@ -16,7 +16,7 @@ import (
 	"github.com/bluenviron/gortmplib"
 	gcodecs "github.com/bluenviron/gortmplib/pkg/codecs"
 
-	"github.com/xukongzangpusa/cundi/internal/crash"
+	"github.com/xukongzangpusa/cundi/pkg/crash"
 )
 
 // rtmpTarget fills the default port RTMP servers listen on, as mediamtx does:

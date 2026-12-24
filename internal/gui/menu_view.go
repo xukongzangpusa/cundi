@@ -11,7 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/xukongzangpusa/cundi/internal/conf"
+	"github.com/xukongzangpusa/cundi/pkg/conf"
 )
 
 // viewEntries is the 视图 menu: split, panels, focus and patrol.

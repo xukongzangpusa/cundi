@@ -5,10 +5,18 @@
 
 package gui
 
-import "errors"
+import (
+	"errors"
+	"strings"
 
-// message is the operator-facing sentence of a failure. Pull and player errors
-// already carry a Chinese description, so a nil error simply has no sentence.
+	"github.com/xukongzangpusa/cundi/pkg/audio"
+	"github.com/xukongzangpusa/cundi/pkg/capture"
+)
+
+// message is the operator-facing sentence of a failure. The reusable pkg
+// packages answer with English sentinel errors; this maps the ones an operator
+// can actually hit back to localized UI wording so the interface stays Chinese
+// or English according to the chosen language.
 func message(err error) string {
 	if err == nil {
 		return ""
@@ -16,5 +24,52 @@ func message(err error) string {
 	if errors.Is(err, errStreamEnded) {
 		return T("msg.streamEnded")
 	}
+	var ce *capture.Error
+	if errors.As(err, &ce) {
+		if s := captureMessage(ce); s != "" {
+			return s
+		}
+	}
+	switch {
+	case errors.Is(err, capture.ErrNotCapture),
+		errors.Is(err, capture.ErrMalformed),
+		errors.Is(err, capture.ErrUnreadable):
+		return T("err.captureFailed") + strings.TrimPrefix(err.Error(), "capture: ")
+	case errors.Is(err, audio.ErrLibraryMissing),
+		errors.Is(err, audio.ErrDeviceOpen),
+		errors.Is(err, audio.ErrDevicePrepare):
+		return T("err.audioDeviceOpen") + strings.TrimPrefix(err.Error(), "audio: ")
+	case errors.Is(err, audio.ErrClosed),
+		errors.Is(err, audio.ErrCloseTimeout),
+		errors.Is(err, audio.ErrWrite):
+		return T("err.audioFailed") + strings.TrimPrefix(err.Error(), "audio: ")
+	}
 	return err.Error()
+}
+
+// captureMessage turns a capture failure into the same localized wording the
+// event panel uses. The Info's error-level Problem codes are the single source
+// of truth for both surfaces, so a toast and the event log agree.
+func captureMessage(ce *capture.Error) string {
+	fallback := T("err.captureFailed") + ce.Why
+	if ce.Info == nil {
+		return fallback
+	}
+	switch {
+	case errors.Is(ce, capture.ErrTooLarge):
+		if len(ce.Info.Problems) > 0 {
+			p := ce.Info.Problems[0]
+			return S(p.Code, p.Args...)
+		}
+	case errors.Is(ce, capture.ErrNoRTP):
+		return S("capture.noRtp", ce.Info.Packets, ce.Info.UDPPackets, ce.Info.TCPPackets)
+	case errors.Is(ce, capture.ErrNotPlayable):
+		for _, p := range ce.Info.Problems {
+			if p.Level == capture.LevelError {
+				return S(p.Code, p.Args...)
+			}
+		}
+		return T("capture.notPlayable")
+	}
+	return fallback
 }

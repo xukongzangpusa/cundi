@@ -136,17 +136,26 @@ type Info struct {
 }
 
 // Error is a capture that cannot be played. Info still carries the findings, so
-// the caller can show exactly why instead of a generic failure.
+// the caller can localize the reason instead of showing a generic failure, and
+// Err names the sentinel cause for errors.Is / errors.As.
 type Error struct {
 	Info *Info
+	Err  error
 	Why  string
 }
 
 func (e *Error) Error() string { return e.Why }
+func (e *Error) Unwrap() error { return e.Err }
 
-// Errors this package answers without a capture to describe.
+// Errors this package answers. Callers can map them to localized UI text.
 var (
-	ErrNotCapture = errors.New("不是可识别的抓包文件（支持 pcap / pcapng / rtpdump）")
+	ErrNotCapture  = errors.New("capture: not a recognized capture file (pcap / pcapng / rtpdump)")
+	ErrClosed      = errors.New("capture: playback closed")
+	ErrMalformed   = errors.New("capture: malformed capture file")
+	ErrUnreadable  = errors.New("capture: cannot read capture file")
+	ErrTooLarge    = errors.New("capture: file exceeds the 1 GiB playback limit")
+	ErrNoRTP       = errors.New("capture: no RTP media stream")
+	ErrNotPlayable = errors.New("capture: RTP payload is not playable PS or H.264/H.265")
 )
 
 // maxCaptureSize bounds what Open will load. A capture is held in memory while
@@ -300,9 +309,6 @@ func (s *Stream) Close() error {
 	return nil
 }
 
-// ErrClosed is what reads answer once Close ran.
-var ErrClosed = errors.New("capture: 抓包播放已关闭")
-
 // Start is the media time of the first frame this stream will read: zero when
 // it begins at the recording's first pack header, and the key frame's own time
 // after OpenFrom moved the start. The transport adds it to the decoder's
@@ -332,17 +338,17 @@ func OpenFrom(path string, at time.Duration) (*Stream, *Info, error) {
 func open(path string) (*Stream, *Info, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("capture: 抓包文件不可读: %w", err)
+		return nil, nil, fmt.Errorf("%w: %v", ErrUnreadable, err)
 	}
 	if fi.Size() > maxCaptureSize {
 		info := &Info{Path: path, Size: fi.Size(), Problems: []Problem{{
 			Level: LevelError, Code: CodeTooLarge, Args: []any{humanSize(fi.Size())},
 		}}}
-		return nil, info, &Error{Info: info, Why: "抓包文件太大，超过 1 GiB 的播放上限"}
+		return nil, info, &Error{Info: info, Err: ErrTooLarge, Why: ErrTooLarge.Error()}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("capture: 抓包文件不可读: %w", err)
+		return nil, nil, fmt.Errorf("%w: %v", ErrUnreadable, err)
 	}
 
 	info := &Info{Path: path, Size: int64(len(data))}
@@ -376,12 +382,12 @@ func open(path string) (*Stream, *Info, error) {
 			Level: LevelError, Code: CodeNoRTP,
 			Args: []any{info.Packets, info.UDPPackets, info.TCPPackets},
 		})
-		return nil, info, &Error{Info: info, Why: "抓包里没有 RTP 媒体流，无法播放"}
+		return nil, info, &Error{Info: info, Err: ErrNoRTP, Why: ErrNoRTP.Error()}
 	}
 
 	playFrames, format, ok := buildStream(frames, info, &info.Problems)
 	if !ok {
-		return nil, info, &Error{Info: info, Why: "抓包里的 RTP 载荷不是可播放的 PS 或 H.264/H.265 流"}
+		return nil, info, &Error{Info: info, Err: ErrNotPlayable, Why: ErrNotPlayable.Error()}
 	}
 	info.Playable = true
 	correlateSDP(info, &info.Problems)

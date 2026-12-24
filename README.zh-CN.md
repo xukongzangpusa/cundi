@@ -289,10 +289,11 @@ Wayland（Ubuntu 22.04 及以后版本的默认会话）窗口本身没有图标
 | `internal/player` | FFmpeg 解封装/解码、音画时钟、流信息、录像包接收器                       |
 | `internal/pull`   | HTTP-FLV / WS-FLV / HLS / RTMP / RTSP / WHEP 拉流，重封装为 FLV |
 | `internal/record` | fMP4 录像：每小时一个文件、FLAC 音频、参数变化切文件                  |
-| `internal/crash`  | 每日日志、panic 捕获与 Windows minidump                      |
-| `internal/audio`  | Windows waveOut 与 Linux PulseAudio 输出，无 cgo       |
 | `internal/data`   | SQLite 媒体库、分组、布局、偏好                               |
-| `internal/conf`   | 配置文件与默认值                                          |
+| `pkg/crash`       | 每日日志、panic 捕获、crash.log 与 Windows minidump        |
+| `pkg/capture`     | pcap / pcapng / rtpdump 播放，PS 与裸 RTP H.264/H.265 重建 |
+| `pkg/audio`       | Windows waveOut 与 Linux PulseAudio 输出，无 cgo       |
+| `pkg/conf`        | 配置文件与默认值                                          |
 
 ## 测试
 

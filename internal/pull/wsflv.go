@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xukongzangpusa/cundi/internal/crash"
+	"github.com/xukongzangpusa/cundi/pkg/crash"
 )
 
 const (

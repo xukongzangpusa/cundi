@@ -11,7 +11,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/xukongzangpusa/cundi/internal/crash"
+	"github.com/xukongzangpusa/cundi/pkg/crash"
 	"github.com/xukongzangpusa/cundi/internal/gbsip"
 )
 

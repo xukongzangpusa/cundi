@@ -13,7 +13,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/xukongzangpusa/cundi/internal/conf"
+	"github.com/xukongzangpusa/cundi/pkg/conf"
 	"github.com/xukongzangpusa/cundi/internal/data"
 )
 

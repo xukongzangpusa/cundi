@@ -18,8 +18,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/xukongzangpusa/cundi/internal/audio"
-	"github.com/xukongzangpusa/cundi/internal/conf"
+	"github.com/xukongzangpusa/cundi/pkg/audio"
+	"github.com/xukongzangpusa/cundi/pkg/conf"
 	"github.com/xukongzangpusa/cundi/internal/data"
 	"github.com/xukongzangpusa/cundi/internal/player"
 	"github.com/xukongzangpusa/cundi/internal/pull"

@@ -7,7 +7,6 @@ package capture
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 )
 
@@ -28,7 +27,7 @@ type record struct {
 // records of (seconds, fraction, captured length, original length, bytes).
 func parsePCAP(data []byte, info *Info) ([]record, error) {
 	if len(data) < 24 {
-		return nil, errors.New("capture: pcap 文件头不完整")
+		return nil, fmt.Errorf("%w: pcap header incomplete", ErrMalformed)
 	}
 	var order binary.ByteOrder
 	var nsec bool // the 0xa1b23c4d magic stores nanoseconds, not microseconds
@@ -113,7 +112,7 @@ func parsePCAPNG(data []byte, info *Info) ([]record, error) {
 			case 0x4D3C2B1A:
 				order = binary.BigEndian
 			default:
-				return nil, fmt.Errorf("capture: pcapng 字节序标记无效")
+				return nil, fmt.Errorf("%w: invalid pcapng byte-order magic", ErrMalformed)
 			}
 			ifaces = nil
 		}

@@ -216,7 +216,7 @@ func TestPulseCloseTimeoutDefersFreeUntilWriteReturns(t *testing.T) {
 	go func() { closed <- d.Close() }()
 	select {
 	case err := <-closed:
-		if err == nil || !strings.Contains(err.Error(), "超时") || !strings.Contains(err.Error(), "pump") {
+		if err == nil || !strings.Contains(err.Error(), "timeout") || !strings.Contains(err.Error(), "pump") {
 			t.Fatalf("Close during blocked write = %v, want explicit pump timeout", err)
 		}
 	case <-time.After(time.Second):

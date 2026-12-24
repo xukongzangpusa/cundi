@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/xukongzangpusa/cundi/internal/crash"
+	"github.com/xukongzangpusa/cundi/pkg/crash"
 )
 
 // Protocol is the transport a stream address speaks.

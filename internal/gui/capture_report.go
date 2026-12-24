@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xukongzangpusa/cundi/internal/capture"
+	"github.com/xukongzangpusa/cundi/pkg/capture"
 )
 
 // A capture file is a recording of the wire, not a container: playing it means

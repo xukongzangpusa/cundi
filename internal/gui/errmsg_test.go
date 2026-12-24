@@ -1,0 +1,83 @@
+// 南无飒哆喃 三藐三菩陀 俱胝喃 怛侄他 唵 折隶主隶 准提 娑哈。唵 部林。
+// na mo sa duo na, san miao san pu tuo, ju zhi na, da zha tuo, ong, zhe li zhu li, zhun ti, suo ha. ong, bu len.
+// author: xukongzangpusa
+// email: 459685578@qq.com
+
+package gui
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/xukongzangpusa/cundi/pkg/audio"
+	"github.com/xukongzangpusa/cundi/pkg/capture"
+)
+
+// The reusable pkg packages answer in English; these tests pin that the GUI
+// translates their sentinel errors back into both UI languages.
+func TestMessageLocalizesPkgErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		zh   string
+		en   string
+	}{
+		{
+			name: "capture unreadable",
+			err:  fmt.Errorf("%w: open failed", capture.ErrUnreadable),
+			zh:   "抓包无法播放：",
+			en:   "Cannot play capture: ",
+		},
+		{
+			name: "capture no rtp",
+			err: &capture.Error{
+				Info: &capture.Info{Packets: 12, UDPPackets: 10, TCPPackets: 2},
+				Err:  capture.ErrNoRTP,
+				Why:  capture.ErrNoRTP.Error(),
+			},
+			zh: "抓包里没有 RTP 媒体流",
+			en: "No RTP media in the capture",
+		},
+		{
+			name: "capture not playable",
+			err: &capture.Error{
+				Info: &capture.Info{Problems: []capture.Problem{{
+					Level: capture.LevelError, Code: capture.CodeNotPS,
+					Args: []any{uint32(0x1234), uint8(108)},
+				}}},
+				Err: capture.ErrNotPlayable,
+				Why: capture.ErrNotPlayable.Error(),
+			},
+			zh: "RTP 载荷不是可播放的 PS 或 H.264/H.265 码流",
+			en: "RTP payload is not playable PS or H.264/H.265",
+		},
+		{
+			name: "audio device open",
+			err:  fmt.Errorf("%w: waveOutOpen code 5", audio.ErrDeviceOpen),
+			zh:   "打开音频设备失败：",
+			en:   "Failed to open the audio device: ",
+		},
+		{
+			name: "audio closed",
+			err:  audio.ErrClosed,
+			zh:   "音频输出错误：",
+			en:   "Audio output error: ",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setTestLang(t, langZh)
+			if got := message(tc.err); !strings.Contains(got, tc.zh) {
+				t.Errorf("zh message = %q, want substring %q", got, tc.zh)
+			}
+			setTestLang(t, langEn)
+			if got := message(tc.err); !strings.Contains(got, tc.en) {
+				t.Errorf("en message = %q, want substring %q", got, tc.en)
+			}
+		})
+	}
+	if got := message(nil); got != "" {
+		t.Fatalf("message(nil) = %q, want empty", got)
+	}
+}

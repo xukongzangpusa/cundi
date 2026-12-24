@@ -19,7 +19,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/xukongzangpusa/cundi/internal/crash"
+	"github.com/xukongzangpusa/cundi/pkg/crash"
 )
 
 // captureSnapshot saves the picture the active window shows right now. The

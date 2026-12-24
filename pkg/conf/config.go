@@ -298,7 +298,7 @@ func NormalizePlayer(p PlayerFile) PlayerFile {
 // Validate rejects a configuration the player cannot honour.
 func (p PlayerFile) Validate() error {
 	if p.Player.MaxStreams < 0 || p.Player.MaxStreams > maxStreamsBound {
-		return fmt.Errorf("player.max_streams %d: want 0 (不限制) to %d", p.Player.MaxStreams, maxStreamsBound)
+		return fmt.Errorf("player.max_streams %d: want 0 (unlimited) to %d", p.Player.MaxStreams, maxStreamsBound)
 	}
 	if p.Player.Timeout <= 0 {
 		return fmt.Errorf("player.timeout must be positive")

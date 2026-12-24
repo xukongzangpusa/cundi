@@ -26,7 +26,7 @@ import (
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
-	"github.com/xukongzangpusa/cundi/internal/conf"
+	"github.com/xukongzangpusa/cundi/pkg/conf"
 )
 
 // Sentinel errors every DAO returns instead of a driver-specific error. Callers

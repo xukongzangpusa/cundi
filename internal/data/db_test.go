@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xukongzangpusa/cundi/internal/conf"
+	"github.com/xukongzangpusa/cundi/pkg/conf"
 )
 
 func openTest(t *testing.T, dsn string) *DB {

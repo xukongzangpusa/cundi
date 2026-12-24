@@ -11,7 +11,7 @@ import (
 	"net"
 	"net/http"
 
-	"github.com/xukongzangpusa/cundi/internal/crash"
+	"github.com/xukongzangpusa/cundi/pkg/crash"
 )
 
 // flvHeader is the 13-byte FLV file header: signature, version, audio+video
