@@ -12,6 +12,8 @@ import (
 
 	"github.com/xukongzangpusa/cundi/pkg/audio"
 	"github.com/xukongzangpusa/cundi/pkg/capture"
+	"github.com/xukongzangpusa/cundi/pkg/gbsip"
+	"github.com/xukongzangpusa/cundi/pkg/pull"
 )
 
 // The reusable pkg packages answer in English; these tests pin that the GUI
@@ -63,6 +65,36 @@ func TestMessageLocalizesPkgErrors(t *testing.T) {
 			err:  audio.ErrClosed,
 			zh:   "音频输出错误：",
 			en:   "Audio output error: ",
+		},
+		{
+			name: "gbsip invite timeout",
+			err:  gbsip.ErrInviteTimeout,
+			zh:   "GB28181 设备未响应 INVITE",
+			en:   "GB28181 device did not answer INVITE",
+		},
+		{
+			name: "gbsip bind",
+			err:  fmt.Errorf("%w: cannot bind media port 9000", gbsip.ErrBind),
+			zh:   "GB28181 会话失败：",
+			en:   "GB28181 session failed: ",
+		},
+		{
+			name: "pull unsupported",
+			err:  fmt.Errorf("%w: cannot detect protocol", pull.ErrUnsupported),
+			zh:   "暂不支持这个协议",
+			en:   "Protocol not supported",
+		},
+		{
+			name: "pull bad stream",
+			err:  fmt.Errorf("%w (HTTP-FLV address returned \"<!d\")", pull.ErrBadStream),
+			zh:   "服务端返回的不是可播放的流",
+			en:   "Server did not return a playable stream",
+		},
+		{
+			name: "pull status error",
+			err:  &pull.StatusError{Code: 401, Status: "401 Unauthorized"},
+			zh:   "服务端返回 401 Unauthorized",
+			en:   "Server returned 401 Unauthorized",
 		},
 	}
 	for _, tc := range cases {

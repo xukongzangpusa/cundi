@@ -44,13 +44,13 @@ const (
 var (
 	// ErrUnsupported marks a stream this release recognizes but cannot pull,
 	// such as HLS packaged as fMP4.
-	ErrUnsupported = errors.New("pull: 暂不支持这个协议")
+	ErrUnsupported = errors.New("pull: protocol not supported")
 	// ErrClosed is what reads answer once Close ran.
-	ErrClosed = errors.New("pull: 拉流已关闭")
+	ErrClosed = errors.New("pull: stream closed")
 	// ErrBadStream marks an answer that can never become the stream asked for,
 	// such as an HTML page served with 200 where FLV was expected. Retrying the
 	// same address cannot fix it.
-	ErrBadStream = errors.New("pull: 服务端返回的不是可播放的流")
+	ErrBadStream = errors.New("pull: server did not return a playable stream")
 )
 
 // StatusError is an HTTP answer that did not carry the stream. The status tells
@@ -65,9 +65,9 @@ type StatusError struct {
 
 func (e *StatusError) Error() string {
 	if e.URL == "" {
-		return "服务端返回 " + e.Status
+		return "server returned " + e.Status
 	}
-	return e.URL + " 返回 " + e.Status
+	return e.URL + " returned " + e.Status
 }
 
 // Permanent reports a refusal the same request cannot get past.
@@ -220,7 +220,7 @@ func Open(ctx context.Context, rawURL string, opts ...Option) (*Stream, error) {
 		opt(&o)
 	}
 	if o.Timeout <= 0 {
-		return nil, errors.New("pull: timeout 必须大于 0")
+		return nil, errors.New("pull: timeout must be positive")
 	}
 	switch p := Detect(rawURL); p {
 	case ProtoFLV:
@@ -238,6 +238,6 @@ func Open(ctx context.Context, rawURL string, opts ...Option) (*Stream, error) {
 	case ProtoGB28181:
 		return openGB28181(ctx, rawURL, o)
 	default:
-		return nil, fmt.Errorf("pull: 无法从地址识别协议: %s", rawURL)
+		return nil, fmt.Errorf("%w: cannot detect protocol from address: %s", ErrUnsupported, rawURL)
 	}
 }

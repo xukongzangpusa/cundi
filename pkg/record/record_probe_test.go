@@ -9,8 +9,6 @@ import (
 	"testing"
 
 	"github.com/asticode/go-astiav"
-
-	"github.com/xukongzangpusa/cundi/internal/player"
 )
 
 // probe runs ffprobe with stderr separated: a synthetic stream makes the
@@ -51,7 +49,7 @@ func TestRecorderFileProbesWell(t *testing.T) {
 	dir := t.TempDir()
 	r := NewRecorder(dir, "probe")
 	sps, pps := spsOf(0x28), ppsOf()
-	r.ParamsChanged(player.CodecParams{
+	r.ParamsChanged(CodecParams{
 		Video:         astiav.CodecIDH264,
 		VideoExtra:    avcCOf(sps, pps),
 		VideoTimeBase: astiav.NewRational(1, 1000), // FLV milliseconds

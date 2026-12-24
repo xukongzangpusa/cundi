@@ -39,7 +39,7 @@ func (s *Session) pumpUDP(conn *net.UDPConn) {
 			if s.isClosed() {
 				return
 			}
-			s.finish(fmt.Errorf("gbsip: 收流中断: %w", err))
+			s.finish(fmt.Errorf("%w: media receive interrupted: %v", ErrMedia, err))
 			return
 		}
 		pkt, ok := splitRTP(buf[:n])
@@ -65,7 +65,7 @@ func (s *Session) pumpTCP(ln *net.TCPListener, timeout time.Duration) {
 		if s.isClosed() {
 			return
 		}
-		s.finish(fmt.Errorf("gbsip: 设备没有连接收流端口: %w", err))
+		s.finish(fmt.Errorf("%w: device did not connect to media port: %v", ErrMedia, err))
 		return
 	}
 	defer conn.Close()
@@ -82,12 +82,12 @@ func (s *Session) pumpTCP(ln *net.TCPListener, timeout time.Duration) {
 			if s.isClosed() {
 				return
 			}
-			s.finish(fmt.Errorf("gbsip: 收流中断: %w", err))
+			s.finish(fmt.Errorf("%w: media receive interrupted: %v", ErrMedia, err))
 			return
 		}
 		size := int(binary.BigEndian.Uint16(lenBuf))
 		if size < 12 || size > 65535 {
-			s.finish(fmt.Errorf("gbsip: TCP 收流帧长度异常: %d", size))
+			s.finish(fmt.Errorf("%w: invalid TCP media frame length: %d", ErrMedia, size))
 			return
 		}
 		packet := make([]byte, size)
@@ -95,7 +95,7 @@ func (s *Session) pumpTCP(ln *net.TCPListener, timeout time.Duration) {
 			if s.isClosed() {
 				return
 			}
-			s.finish(fmt.Errorf("gbsip: 收流中断: %w", err))
+			s.finish(fmt.Errorf("%w: media receive interrupted: %v", ErrMedia, err))
 			return
 		}
 		pkt, ok := splitRTP(packet)

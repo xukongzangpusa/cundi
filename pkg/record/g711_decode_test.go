@@ -11,8 +11,6 @@ import (
 	"testing"
 
 	"github.com/asticode/go-astiav"
-
-	"github.com/xukongzangpusa/cundi/internal/player"
 )
 
 // TestRecorderG711AudioDecodes records five seconds of G.711 A and makes
@@ -32,7 +30,7 @@ func TestRecorderG711AudioDecodes(t *testing.T) {
 	r := NewRecorder(dir, "g711")
 	// Audio-only: the synthetic H.264 NALUs used elsewhere in this package
 	// are not decodable and would drown the audio check in decoder warnings.
-	r.ParamsChanged(player.CodecParams{
+	r.ParamsChanged(CodecParams{
 		Audio:         astiav.CodecIDPcmAlaw,
 		AudioTimeBase: astiav.NewRational(1, 8000),
 		AudioChannels: 1,

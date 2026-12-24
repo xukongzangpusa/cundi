@@ -36,10 +36,18 @@ const (
 )
 
 var (
+	// ErrBadConfig marks an invalid GB28181 address or session configuration.
+	ErrBadConfig = errors.New("gbsip: invalid configuration")
+	// ErrBind marks a failure to bind the local SIP or media socket.
+	ErrBind = errors.New("gbsip: cannot bind local socket")
+	// ErrInvite marks a failure to negotiate the INVITE with the device.
+	ErrInvite = errors.New("gbsip: INVITE failed")
+	// ErrMedia marks a failure on the received media path.
+	ErrMedia = errors.New("gbsip: media receive failed")
 	// ErrClosed is what Read answers once the session was closed.
-	ErrClosed = errors.New("gbsip: 会话已关闭")
+	ErrClosed = errors.New("gbsip: session closed")
 	// ErrInviteTimeout is a device that never answered the INVITE.
-	ErrInviteTimeout = errors.New("gbsip: 设备未响应 INVITE")
+	ErrInviteTimeout = errors.New("gbsip: device did not answer INVITE")
 )
 
 // psPackStart is the MPEG-PS pack header a stream begins with. Payload bytes
@@ -79,28 +87,28 @@ func (c *Config) Normalize() {
 func (c Config) Validate() error {
 	ip := net.ParseIP(c.DeviceIP)
 	if ip == nil || ip.To4() == nil {
-		return fmt.Errorf("gbsip: 设备 IP 不是 IPv4 地址: %q", c.DeviceIP)
+		return fmt.Errorf("%w: device IP is not IPv4: %q", ErrBadConfig, c.DeviceIP)
 	}
 	if c.DevicePort < 1 || c.DevicePort > 65535 {
-		return fmt.Errorf("gbsip: 设备端口超出范围: %d", c.DevicePort)
+		return fmt.Errorf("%w: device port out of range: %d", ErrBadConfig, c.DevicePort)
 	}
 	if c.DeviceID == "" || c.ChannelID == "" {
-		return errors.New("gbsip: 设备 ID 与通道 ID 不能为空")
+		return fmt.Errorf("%w: device ID and channel ID must not be empty", ErrBadConfig)
 	}
 	recv := net.ParseIP(c.RecvIP)
 	if recv == nil || recv.To4() == nil {
-		return fmt.Errorf("gbsip: 收流 IP 不是 IPv4 地址: %q", c.RecvIP)
+		return fmt.Errorf("%w: receive IP is not IPv4: %q", ErrBadConfig, c.RecvIP)
 	}
 	// A device reached through the loopback interface can only send back to it;
 	// announcing a LAN address would invite the stream to somewhere it cannot go.
 	if ip.IsLoopback() && !recv.IsLoopback() {
-		return errors.New("gbsip: 设备是本机回环地址时，收流 IP 必须是 127.0.0.1")
+		return fmt.Errorf("%w: loopback device requires receive IP 127.0.0.1", ErrBadConfig)
 	}
 	if c.RecvPort < 0 || c.RecvPort > 65535 {
-		return fmt.Errorf("gbsip: 收流端口超出范围: %d", c.RecvPort)
+		return fmt.Errorf("%w: receive port out of range: %d", ErrBadConfig, c.RecvPort)
 	}
 	if c.Transport != TransportUDP && c.Transport != TransportTCP {
-		return fmt.Errorf("gbsip: 收流协议只能是 udp 或 tcp: %q", c.Transport)
+		return fmt.Errorf("%w: transport must be udp or tcp: %q", ErrBadConfig, c.Transport)
 	}
 	return nil
 }
@@ -127,17 +135,17 @@ func (c Config) URL() string {
 func ParseURL(raw string) (Config, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
-		return Config{}, fmt.Errorf("gbsip: 地址无法解析: %w", err)
+		return Config{}, fmt.Errorf("%w: cannot parse address: %v", ErrBadConfig, err)
 	}
 	if !strings.EqualFold(u.Scheme, "gb28181") {
-		return Config{}, fmt.Errorf("gbsip: 不是 GB28181 地址: %s", raw)
+		return Config{}, fmt.Errorf("%w: not a GB28181 address: %s", ErrBadConfig, raw)
 	}
 	host := u.Hostname()
 	port := 0
 	if p := u.Port(); p != "" {
 		port, err = strconv.Atoi(p)
 		if err != nil {
-			return Config{}, fmt.Errorf("gbsip: 设备端口无效: %q", p)
+			return Config{}, fmt.Errorf("%w: invalid device port: %q", ErrBadConfig, p)
 		}
 	}
 	q := u.Query()
@@ -145,7 +153,7 @@ func ParseURL(raw string) (Config, error) {
 	if p := q.Get("recvport"); p != "" {
 		recvPort, err = strconv.Atoi(p)
 		if err != nil {
-			return Config{}, fmt.Errorf("gbsip: 收流端口无效: %q", p)
+			return Config{}, fmt.Errorf("%w: invalid receive port: %q", ErrBadConfig, p)
 		}
 	}
 	cfg := Config{
@@ -249,13 +257,13 @@ func Open(ctx context.Context, cfg Config, timeout time.Duration) (*Session, err
 	}
 	recv := net.ParseIP(cfg.RecvIP)
 	if recv == nil || recv.To4() == nil {
-		return nil, fmt.Errorf("gbsip: 收流 IP 无效: %q", cfg.RecvIP)
+		return nil, fmt.Errorf("%w: invalid receive IP: %q", ErrBadConfig, cfg.RecvIP)
 	}
 	recv = recv.To4()
 
 	sip, err := net.ListenUDP("udp4", &net.UDPAddr{IP: recv})
 	if err != nil {
-		return nil, fmt.Errorf("gbsip: 绑定本机 SIP 端口失败（收流 IP %s 是否属于本机？）: %w", cfg.RecvIP, err)
+		return nil, fmt.Errorf("%w: cannot bind local SIP port (is receive IP %s local?): %v", ErrBind, cfg.RecvIP, err)
 	}
 
 	s := &Session{
@@ -275,14 +283,14 @@ func Open(ctx context.Context, cfg Config, timeout time.Duration) (*Session, err
 		tcpMedia, err = net.ListenTCP("tcp4", &net.TCPAddr{IP: recv, Port: cfg.RecvPort})
 		if err != nil {
 			_ = sip.Close()
-			return nil, fmt.Errorf("gbsip: 监听收流端口 %d 失败: %w", cfg.RecvPort, err)
+			return nil, fmt.Errorf("%w: cannot listen on media port %d: %v", ErrBind, cfg.RecvPort, err)
 		}
 		s.mediaPort = tcpMedia.Addr().(*net.TCPAddr).Port
 	} else {
 		udpMedia, err = net.ListenUDP("udp4", &net.UDPAddr{IP: recv, Port: cfg.RecvPort})
 		if err != nil {
 			_ = sip.Close()
-			return nil, fmt.Errorf("gbsip: 绑定收流端口 %d 失败: %w", cfg.RecvPort, err)
+			return nil, fmt.Errorf("%w: cannot bind media port %d: %v", ErrBind, cfg.RecvPort, err)
 		}
 		// A burst larger than the default receive buffer is dropped by the kernel
 		// before any Go code sees it, and no reordering can repair a packet it
@@ -372,7 +380,7 @@ func (s *Session) invite(ctx context.Context, timeout time.Duration) error {
 			return err
 		}
 		if _, err := s.sip.WriteToUDP(req, dst); err != nil {
-			return fmt.Errorf("gbsip: 发送 INVITE 失败: %w", err)
+			return fmt.Errorf("%w: cannot send INVITE: %v", ErrInvite, err)
 		}
 		waitUntil := time.Now().Add(interval)
 		if waitUntil.After(deadline) {
@@ -386,7 +394,7 @@ func (s *Session) invite(ctx context.Context, timeout time.Duration) error {
 				if errors.As(err, &ne) && ne.Timeout() {
 					break
 				}
-				return fmt.Errorf("gbsip: 等待 INVITE 响应失败: %w", err)
+				return fmt.Errorf("%w: cannot wait for INVITE response: %v", ErrInvite, err)
 			}
 			code, reason, to := parseResponse(buf[:n])
 			switch {
@@ -400,7 +408,7 @@ func (s *Session) invite(ctx context.Context, timeout time.Duration) error {
 				s.toHeader = to
 				return nil
 			default:
-				return fmt.Errorf("gbsip: 设备拒绝 INVITE：%d %s", code, reason)
+				return fmt.Errorf("%w: device rejected INVITE: %d %s", ErrInvite, code, reason)
 			}
 		}
 		if time.Now().After(deadline) {

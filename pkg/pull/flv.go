@@ -43,7 +43,7 @@ func openFLV(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		done()
 		cancel()
 		tr.CloseIdleConnections()
-		return nil, fmt.Errorf("pull: 拉取 FLV 失败: %w", err)
+		return nil, fmt.Errorf("pull: fetch FLV failed: %w", err)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -53,7 +53,7 @@ func openFLV(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("pull: 拉取 FLV 失败: %w", err)
+		return nil, fmt.Errorf("pull: fetch FLV failed: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		done()
@@ -76,14 +76,14 @@ func openFLV(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("pull: 读取 FLV 头失败: %w", err)
+		return nil, fmt.Errorf("pull: read FLV header failed: %w", err)
 	}
 	if string(head[:3]) != "FLV" {
 		done()
 		_ = resp.Body.Close()
 		cancel()
 		tr.CloseIdleConnections()
-		return nil, fmt.Errorf("%w（HTTP-FLV 地址返回了 %q）", ErrBadStream, head[:3])
+		return nil, fmt.Errorf("%w (HTTP-FLV address returned %q)", ErrBadStream, head[:3])
 	}
 	done()
 

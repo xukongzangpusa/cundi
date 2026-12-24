@@ -6,6 +6,7 @@
 package record
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,7 +19,6 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
 
 	"github.com/xukongzangpusa/cundi/pkg/crash"
-	"github.com/xukongzangpusa/cundi/internal/player"
 )
 
 // queueSize bounds how many packets the writer may lag behind the decode loop:
@@ -33,13 +33,13 @@ import (
 const queueSize = 600
 
 // Recorder saves one cell's stream to fMP4 files. It implements
-// player.PacketSink: the decode loop feeds it packet clones, its own goroutine
+// PacketSink: the decode loop feeds it packet clones, its own goroutine
 // writes them, so playback never waits on disk. One file per hour; a parameter
 // change (or a reconnect with new parameters) closes the current file and
 // opens the next, so an interrupted recording is always a set of complete
 // files.
 //
-// Recorder 把一个 cell 的流存成 fMP4 文件。它实现 player.PacketSink：解码循环
+// Recorder 把一个 cell 的流存成 fMP4 文件。它实现 PacketSink：解码循环
 // 喂它包克隆，它自己的 goroutine 写入，播放因此从不等磁盘。一小时一个文件；
 // 参数变化（或重连后参数不同）关闭当前文件开下一个，中断的录像总是一组完整
 // 文件。
@@ -110,7 +110,7 @@ type audioTrack struct {
 type recEvent struct {
 	kind   eventKind
 	pkt    *astiav.Packet
-	params player.CodecParams
+	params CodecParams
 	cut    bool
 }
 
@@ -271,7 +271,7 @@ func (r *Recorder) enqueue(ev recEvent) {
 //
 // ParamsChanged 入队一份参数报告。队列 FIFO，流先产生报告后产生包时，写入
 // 器先见报告后见包——录像器绝不会用被替换的参数写那个包。
-func (r *Recorder) ParamsChanged(p player.CodecParams) {
+func (r *Recorder) ParamsChanged(p CodecParams) {
 	r.enqueue(recEvent{kind: evParams, params: p})
 }
 
@@ -578,7 +578,7 @@ func (r *Recorder) LastFile() string {
 // handleParams 存储报告的参数，变化时轮换，并为下一个文件重新声明轨道。视频
 // （或音频）缺席的报告把该轨整个去掉：notifyParams 报告整条流，缺席即没有，
 // 而不是报告不完整。
-func (r *Recorder) handleParams(up player.CodecParams) {
+func (r *Recorder) handleParams(up CodecParams) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.werr != nil {
@@ -692,14 +692,14 @@ func (r *Recorder) convert(p recEvent, kind trackKind) (*fmp4.Sample, int64, err
 // DTS 作为组成偏移；带新参数集的包先轮换文件，样本落在声明与它一致的地方。
 func (r *Recorder) videoSample(pkt *astiav.Packet) (*fmp4.Sample, int64, error) {
 	if r.videoP == nil || r.videoInit == nil {
-		return nil, 0, fmt.Errorf("record: 没有视频轨道")
+		return nil, 0, errors.New("record: no video track")
 	}
 	// FLV and MP4 deliver the packet in the length-prefixed form; TS delivers
 	// Annex B. The recorder takes whichever arrives, so one path serves every
 	// protocol the player opens.
 	au := splitNALUs(pkt.Data())
 	if len(au) == 0 {
-		return nil, 0, fmt.Errorf("record: 视频包没有 NALU")
+		return nil, 0, errors.New("record: video packet has no NALU")
 	}
 	// A keyframe may carry its own fresh parameter sets; when they differ from
 	// the ones the current file declares, the file is rotated and the track
@@ -710,7 +710,7 @@ func (r *Recorder) videoSample(pkt *astiav.Packet) (*fmp4.Sample, int64, error) 
 	// 再写这个样本——样本落在声明与它一致的文件里。
 	if r.applyInBandParams(au) {
 		if r.videoInit == nil {
-			return nil, 0, fmt.Errorf("record: 重建视频轨道失败")
+			return nil, 0, errors.New("record: rebuild video track failed")
 		}
 	}
 	sample := &fmp4.Sample{}
@@ -721,7 +721,7 @@ func (r *Recorder) videoSample(pkt *astiav.Packet) (*fmp4.Sample, int64, error) 
 	case astiav.CodecIDH265:
 		err = sample.FillH265(r.ptsOffset(pkt), au)
 	default:
-		return nil, 0, fmt.Errorf("record: 不支持的视频编码 %s", r.videoP.codecID)
+		return nil, 0, fmt.Errorf("record: unsupported video codec %s", r.videoP.codecID)
 	}
 	if err != nil {
 		return nil, 0, err
@@ -791,7 +791,7 @@ func (r *Recorder) applyInBandParams(au [][]byte) bool {
 // 封装成 FLAC verbatim 帧。
 func (r *Recorder) audioSample(pkt *astiav.Packet) (*fmp4.Sample, int64, error) {
 	if r.audioInit == nil {
-		return nil, 0, fmt.Errorf("record: 没有音频轨道")
+		return nil, 0, errors.New("record: no audio track")
 	}
 	var payload []byte
 	switch r.audioP.codecID {
@@ -810,7 +810,7 @@ func (r *Recorder) audioSample(pkt *astiav.Packet) (*fmp4.Sample, int64, error) 
 			r.audioInit.flacDepth, r.flacNum)
 		r.flacNum += uint64(len(raw) / int(bytesPerSample(r.audioInit.flacDepth)) / int(r.audioInit.flacCh))
 	default:
-		return nil, 0, fmt.Errorf("record: 不支持的音频编码 %s", r.audioP.codecID)
+		return nil, 0, fmt.Errorf("record: unsupported audio codec %s", r.audioP.codecID)
 	}
 	dts := ticks(pkt.Dts(), int64(r.audioInit.init.TimeScale), r.audioTB)
 	if dts < 0 {
@@ -852,6 +852,6 @@ func pcmLittleEndian(id astiav.CodecID) bool {
 //
 // paramsSig 是录像器比对参数报告的指纹：两个 codec、其 extradata、音频布局——
 // 即决定下一个文件轨道形状的全部内容。
-func paramsSig(p player.CodecParams) string {
+func paramsSig(p CodecParams) string {
 	return fmt.Sprintf("v:%d:%x a:%d:%x:%d:%d", p.Video, p.VideoExtra, p.Audio, p.AudioExtra, p.AudioChannels, p.AudioRate)
 }

@@ -6,6 +6,7 @@ package pull
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -30,11 +31,11 @@ import (
 func rtmpTarget(rawURL string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return nil, fmt.Errorf("pull: RTMP 地址无效: %w", err)
+		return nil, fmt.Errorf("pull: invalid RTMP address: %w", err)
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "rtmp" && scheme != "rtmps" {
-		return nil, fmt.Errorf("pull: 不是 RTMP 地址: %s", rawURL)
+		return nil, fmt.Errorf("pull: not an RTMP address: %s", rawURL)
 	}
 	if u.Fragment == "" {
 		app, key := splitRTMPPath(u.Path)
@@ -95,7 +96,7 @@ func openRTMP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 	// client's Close must wait until it returns.
 	if err := c.Initialize(ctx); err != nil {
 		safeClose()
-		return nil, fmt.Errorf("pull: 连接 RTMP 失败: %w", err)
+		return nil, fmt.Errorf("pull: connect RTMP failed: %w", err)
 	}
 	watcher := watchClose(ctx, safeClose)
 	fail := func(err error) (*Stream, error) {
@@ -107,7 +108,7 @@ func openRTMP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 	r := &gortmplib.Reader{Conn: c}
 	_ = c.NetConn().SetReadDeadline(time.Now().Add(o.Timeout))
 	if err := r.Initialize(); err != nil {
-		return fail(fmt.Errorf("pull: RTMP 无法读取流信息: %w", err))
+		return fail(fmt.Errorf("pull: RTMP cannot read stream info: %w", err))
 	}
 
 	var (
@@ -136,7 +137,7 @@ func openRTMP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 			if audioTrack == nil && codec.Config != nil {
 				raw, cerr := codec.Config.Marshal()
 				if cerr != nil {
-					return fail(fmt.Errorf("pull: RTMP AAC 配置无效: %w", cerr))
+					return fail(fmt.Errorf("pull: invalid RTMP AAC config: %w", cerr))
 				}
 				audioTrack = track
 				acodec = flvAudioAAC
@@ -165,7 +166,7 @@ func openRTMP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		}
 	}
 	if videoTrack == nil && audioTrack == nil {
-		return fail(fmt.Errorf("%w（RTMP 流里没有 H264/H265/AAC/MP3/G711）", ErrBadStream))
+		return fail(fmt.Errorf("%w (RTMP stream has no H264/H265/AAC/MP3/G711)", ErrBadStream))
 	}
 
 	pr, pw := io.Pipe()
@@ -207,7 +208,7 @@ func openRTMP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 	st.addCloser(safeClose)
 	go func() {
 		defer crash.Recover("pull.rtmp.read")
-		defer func() { _ = pw.CloseWithError(fmt.Errorf("pull: RTMP 连接结束")) }()
+		defer func() { _ = pw.CloseWithError(errors.New("pull: RTMP connection ended")) }()
 		for {
 			// The deadline is set before every read, never while a callback is
 			// writing into the pipe, so backpressure cannot look like a timeout.

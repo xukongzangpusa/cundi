@@ -48,7 +48,7 @@ Windows 与 Linux 的安装包、绿色压缩包也可从百度网盘获取：
 
 ## 支持的格式与协议
 
-全部本地解码。FFmpeg 从不自己打开网络地址：直播源由 `internal/pull` 拉取后
+全部本地解码。FFmpeg 从不自己打开网络地址：直播源由 `pkg/pull` 拉取后
 重封装为 **FLV**（HTTP-FLV、WS-FLV、RTMP、RTSP），或原样直通 **MPEG-TS**
 （HLS），解码器只看到这两种字节流。
 
@@ -287,8 +287,9 @@ Wayland（Ubuntu 22.04 及以后版本的默认会话）窗口本身没有图标
 | `cmd/cundi`       | 入口、配置解析、窗口外壳                                      |
 | `internal/gui`    | 状态与原生视图：画面墙、播放列表、菜单、对话框、独立窗口                      |
 | `internal/player` | FFmpeg 解封装/解码、音画时钟、流信息、录像包接收器                       |
-| `internal/pull`   | HTTP-FLV / WS-FLV / HLS / RTMP / RTSP / WHEP 拉流，重封装为 FLV |
-| `internal/record` | fMP4 录像：每小时一个文件、FLAC 音频、参数变化切文件                  |
+| `pkg/gbsip`  | GB28181 SIP INVITE / ACK / BYE 与 RTP 收流                     |
+| `pkg/pull`   | HTTP-FLV / WS-FLV / HLS / RTMP / RTSP / WHEP 拉流，重封装为 FLV |
+| `pkg/record` | fMP4 录像：每小时一个文件、FLAC 音频、参数变化切文件                  |
 | `internal/data`   | SQLite 媒体库、分组、布局、偏好                               |
 | `pkg/crash`       | 每日日志、panic 捕获、crash.log 与 Windows minidump        |
 | `pkg/capture`     | pcap / pcapng / rtpdump 播放，PS 与裸 RTP H.264/H.265 重建 |
@@ -300,7 +301,7 @@ Wayland（Ubuntu 22.04 及以后版本的默认会话）窗口本身没有图标
 ```sh
 go test ./...                     # 全部测试，含真实 FFmpeg 解码用例
 go test -race ./internal/gui/     # 画面墙并发，竞态检测下运行
-go test ./internal/record/        # fMP4/FLAC 写入器；用 FFmpeg 解码录出的 G.711 文件
+go test ./pkg/record/        # fMP4/FLAC 写入器；用 FFmpeg 解码录出的 G.711 文件
 ```
 
 GUI 测试无头运行：用模拟时钟与真实 sqlite 驱动同一套视图代码，测试可以

@@ -17,8 +17,6 @@ import (
 	"github.com/asticode/go-astiav"
 
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
-
-	"github.com/xukongzangpusa/cundi/internal/player"
 )
 
 // annexb wraps NALUs into one Annex B access unit.
@@ -111,8 +109,8 @@ func audPacket(data []byte, dts int64) *astiav.Packet {
 }
 
 // testH264Params reports the parameters of one H.264 test stream.
-func testH264Params(extra []byte) player.CodecParams {
-	return player.CodecParams{
+func testH264Params(extra []byte) CodecParams {
+	return CodecParams{
 		Video:         astiav.CodecIDH264,
 		VideoExtra:    extra,
 		VideoTimeBase: astiav.NewRational(1, 90000),
@@ -131,7 +129,7 @@ func TestRecorderWritesPlayableFile(t *testing.T) {
 	r := NewRecorder(dir, "stream")
 
 	extra := annexb(spsOf(0x28), ppsOf())
-	r.ParamsChanged(player.CodecParams{
+	r.ParamsChanged(CodecParams{
 		Video:         astiav.CodecIDH264,
 		VideoExtra:    extra,
 		VideoTimeBase: astiav.NewRational(1, 90000),
@@ -291,7 +289,7 @@ func TestRecorderRotatesOnParamsChange(t *testing.T) {
 func TestRecorderRecordsG711(t *testing.T) {
 	dir := t.TempDir()
 	r := NewRecorder(dir, "g711")
-	r.ParamsChanged(player.CodecParams{
+	r.ParamsChanged(CodecParams{
 		Video:         astiav.CodecIDH264,
 		VideoExtra:    annexb(spsOf(0x28), ppsOf()),
 		VideoTimeBase: astiav.NewRational(1, 90000),
@@ -336,7 +334,7 @@ func TestRecorderWritesAVCCStream(t *testing.T) {
 	dir := t.TempDir()
 	r := NewRecorder(dir, "flv")
 	sps, pps := spsOf(0x28), ppsOf()
-	r.ParamsChanged(player.CodecParams{
+	r.ParamsChanged(CodecParams{
 		Video:         astiav.CodecIDH264,
 		VideoExtra:    avcCOf(sps, pps),
 		VideoTimeBase: astiav.NewRational(1, 1000), // FLV demuxer reports milliseconds
@@ -375,7 +373,7 @@ func TestRecorderRotatesOnInBandParams(t *testing.T) {
 	r := NewRecorder(dir, "gbs")
 	sps, pps := spsOf(0x28), ppsOf()
 	newSPS := spsOf(0x29) // level 40 → 41: a different stream the sets describe
-	r.ParamsChanged(player.CodecParams{
+	r.ParamsChanged(CodecParams{
 		Video:         astiav.CodecIDH264,
 		VideoExtra:    avcCOf(sps, pps),
 		VideoTimeBase: astiav.NewRational(1, 1000),

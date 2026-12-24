@@ -69,11 +69,11 @@ func openHLS(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 	}
 	if pl.hasMap {
 		tr.CloseIdleConnections()
-		return nil, fmt.Errorf("%w（fMP4 封装的 HLS）", ErrUnsupported)
+		return nil, fmt.Errorf("%w (fMP4-packaged HLS)", ErrUnsupported)
 	}
 	if len(pl.segments) == 0 {
 		tr.CloseIdleConnections()
-		return nil, errors.New("pull: HLS 播放列表没有分片")
+		return nil, errors.New("pull: HLS playlist has no segments")
 	}
 	// A live playlist lists the last few seconds; joining at its last segment
 	// keeps the delay down. A finished playlist plays from the beginning.
@@ -195,7 +195,7 @@ func loadPlaylist(ctx context.Context, client *http.Client, rawURL string, depth
 	for i := 0; i < depth; i++ {
 		body, err := fetchText(ctx, client, cur)
 		if err != nil {
-			return "", nil, fmt.Errorf("pull: 获取 HLS 播放列表失败: %w", err)
+			return "", nil, fmt.Errorf("pull: fetch HLS playlist failed: %w", err)
 		}
 		pl, err := parsePlaylist(cur, body)
 		if err != nil {
@@ -205,11 +205,11 @@ func loadPlaylist(ctx context.Context, client *http.Client, rawURL string, depth
 			return cur, pl, nil
 		}
 		if len(pl.variants) == 0 {
-			return "", nil, errors.New("pull: HLS 主播放列表没有可用码流")
+			return "", nil, errors.New("pull: HLS master playlist has no usable variant")
 		}
 		cur = pl.variants[0]
 	}
-	return "", nil, errors.New("pull: HLS 播放列表嵌套过深")
+	return "", nil, errors.New("pull: HLS playlist nesting too deep")
 }
 
 func fetchText(ctx context.Context, client *http.Client, rawURL string) ([]byte, error) {
@@ -255,7 +255,7 @@ func downloadSegment(ctx context.Context, client *http.Client, rawURL string, w 
 func parsePlaylist(baseURL string, body []byte) (*hlsPlaylist, error) {
 	base, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("pull: 播放列表地址无效: %w", err)
+		return nil, fmt.Errorf("pull: invalid playlist URL: %w", err)
 	}
 	text := strings.TrimPrefix(string(body), "\ufeff")
 	pl := &hlsPlaylist{target: 2 * time.Second}

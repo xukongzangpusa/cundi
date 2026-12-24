@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/xukongzangpusa/cundi/pkg/record"
 	"image"
 	"io"
 	"sync"
@@ -199,7 +200,7 @@ type Stream struct {
 	// recMu guards recSink, which is attached from the main thread (a cell
 	// starts recording) while packets are fed on the decode loop.
 	recMu   sync.Mutex
-	recSink PacketSink
+	recSink record.PacketSink
 	// videoSigCodec/videoSigExtra are the video track's parameters as last
 	// reported to the recorder; the decode loop compares them packet by packet
 	// to catch a mid-stream change. extra is a private copy: CodecParameters

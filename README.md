@@ -48,7 +48,7 @@ the same appearance tokens.
 ## Supported formats and protocols
 
 Everything is decoded locally. FFmpeg never opens a network URL: live sources are
-pulled by `internal/pull` and repackaged as **FLV** (HTTP-FLV, WS-FLV, RTMP,
+pulled by `pkg/pull` and repackaged as **FLV** (HTTP-FLV, WS-FLV, RTMP,
 RTSP) or passed through as **MPEG-TS** (HLS) before the decoder sees a byte.
 
 ### Live streams
@@ -335,8 +335,9 @@ long-running walls should prune these folders by hand.
 | `cmd/cundi` | entry point, config resolution, window shell |
 | `internal/gui` | state and the native view: wall, play list, menus, dialogs, peer windows |
 | `internal/player` | FFmpeg demux/decode, audio clock, stream information, packet sink for recording |
-| `internal/pull` | HTTP-FLV / WS-FLV / HLS / RTMP / RTSP / WHEP pulls, repackaged as FLV |
-| `internal/record` | fMP4 recording: one file per hour, FLAC audio, parameter-change rotation |
+| `pkg/gbsip` | GB28181 SIP INVITE / ACK / BYE and RTP media receive |
+| `pkg/pull` | HTTP-FLV / WS-FLV / HLS / RTMP / RTSP / WHEP pulls, repackaged as FLV |
+| `pkg/record` | fMP4 recording: one file per hour, FLAC audio, parameter-change rotation |
 | `internal/data` | SQLite media library, groups, layouts, preferences |
 | `pkg/crash` | daily log, panic capture, crash.log and Windows minidumps |
 | `pkg/capture` | pcap / pcapng / rtpdump playback, PS and bare RTP H.264/H.265 reconstruction |
@@ -348,7 +349,7 @@ long-running walls should prune these folders by hand.
 ```sh
 go test ./...                     # everything, including real FFmpeg decode tests
 go test -race ./internal/gui/     # the wall's concurrency, under the race detector
-go test ./internal/record/        # fMP4/FLAC writers; decodes a recorded G.711 file
+go test ./pkg/record/        # fMP4/FLAC writers; decodes a recorded G.711 file
 ```
 
 The GUI tests run headless: they drive the same view code with a simulated

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/xukongzangpusa/cundi/pkg/crash"
-	"github.com/xukongzangpusa/cundi/internal/gbsip"
+	"github.com/xukongzangpusa/cundi/pkg/gbsip"
 )
 
 // openGB28181 invites a GB28181 device and replays the PS payloads it sends into

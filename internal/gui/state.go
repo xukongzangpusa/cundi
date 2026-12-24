@@ -22,8 +22,8 @@ import (
 	"github.com/xukongzangpusa/cundi/pkg/conf"
 	"github.com/xukongzangpusa/cundi/internal/data"
 	"github.com/xukongzangpusa/cundi/internal/player"
-	"github.com/xukongzangpusa/cundi/internal/pull"
-	"github.com/xukongzangpusa/cundi/internal/record"
+	"github.com/xukongzangpusa/cundi/pkg/pull"
+	"github.com/xukongzangpusa/cundi/pkg/record"
 )
 
 // chromeFadeFor is the reference player's fade: the control bar and the picked

@@ -12,7 +12,7 @@ import (
 
 
 	"github.com/xukongzangpusa/cundi/internal/data"
-	"github.com/xukongzangpusa/cundi/internal/pull"
+	"github.com/xukongzangpusa/cundi/pkg/pull"
 )
 
 // The library is the player's whole catalogue: sources, groups and the slots a

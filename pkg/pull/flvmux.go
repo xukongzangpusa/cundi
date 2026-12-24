@@ -7,6 +7,7 @@ package pull
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -337,7 +338,7 @@ func (m *flvMuxer) ensureHeader() error {
 // writeTag frames one audio or video payload. ts is milliseconds.
 func (m *flvMuxer) writeTag(tagType byte, ts int64, data []byte) error {
 	if len(data) > flvMaxTag {
-		return fmt.Errorf("pull: FLV 标签过大（%d 字节）", len(data))
+		return fmt.Errorf("pull: FLV tag too large (%d bytes)", len(data))
 	}
 	if ts < 0 {
 		ts = 0
@@ -394,7 +395,7 @@ func avcDecoderConfig(sps, pps []byte) []byte {
 func hevcDecoderConfig(vps, sps, pps []byte) ([]byte, error) {
 	var parsed h265.SPS
 	if err := parsed.Unmarshal(sps); err != nil {
-		return nil, fmt.Errorf("pull: 解析 H265 SPS 失败: %w", err)
+		return nil, fmt.Errorf("pull: parse H265 SPS failed: %w", err)
 	}
 	// The constraint indicators are read as raw bytes, so they must come from
 	// the RBSP: an emulation-prevention 0x03 inside the profile/level region
@@ -404,7 +405,7 @@ func hevcDecoderConfig(vps, sps, pps []byte) ([]byte, error) {
 	// then the six constraint bytes.
 	rbsp := h264.EmulationPreventionRemove(sps)
 	if len(rbsp) < 14 {
-		return nil, fmt.Errorf("pull: H265 SPS 过短（%d 字节）", len(rbsp))
+		return nil, fmt.Errorf("pull: H265 SPS too short (%d bytes)", len(rbsp))
 	}
 	box := &mp4.HvcC{
 		ConfigurationVersion:        1,
@@ -437,14 +438,14 @@ func hevcDecoderConfig(vps, sps, pps []byte) ([]byte, error) {
 	}
 	var buf bytes.Buffer
 	if _, err := mp4.Marshal(&buf, box, mp4.Context{}); err != nil {
-		return nil, fmt.Errorf("pull: 生成 H265 配置失败: %w", err)
+		return nil, fmt.Errorf("pull: build H265 config failed: %w", err)
 	}
 	// Marshal writes the record alone, without the box size/type header, which is
 	// what FLV wants: an hvcC header belongs to MP4, not to this tag. Stripping
 	// eight bytes here cut off configurationVersion, profile and constraints and
 	// left FFmpeg with an unparsable record ("no start code").
 	if buf.Len() == 0 {
-		return nil, fmt.Errorf("pull: H265 配置为空")
+		return nil, errors.New("pull: H265 config is empty")
 	}
 	return buf.Bytes(), nil
 }

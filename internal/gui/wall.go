@@ -20,7 +20,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/pkg/capture"
-	"github.com/xukongzangpusa/cundi/internal/pull"
+	"github.com/xukongzangpusa/cundi/pkg/pull"
 )
 
 // The 播放器 page pulls addresses the operator types instead of channels a node

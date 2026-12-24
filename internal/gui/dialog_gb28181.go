@@ -16,8 +16,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/data"
-	"github.com/xukongzangpusa/cundi/internal/gbsip"
-	"github.com/xukongzangpusa/cundi/internal/pull"
+	"github.com/xukongzangpusa/cundi/pkg/gbsip"
+	"github.com/xukongzangpusa/cundi/pkg/pull"
 )
 
 // gbState drives 打开 GB28181 流: the device to invite, the protocol it must send

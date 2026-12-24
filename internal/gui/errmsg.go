@@ -11,6 +11,8 @@ import (
 
 	"github.com/xukongzangpusa/cundi/pkg/audio"
 	"github.com/xukongzangpusa/cundi/pkg/capture"
+	"github.com/xukongzangpusa/cundi/pkg/gbsip"
+	"github.com/xukongzangpusa/cundi/pkg/pull"
 )
 
 // message is the operator-facing sentence of a failure. The reusable pkg
@@ -43,6 +45,23 @@ func message(err error) string {
 		errors.Is(err, audio.ErrCloseTimeout),
 		errors.Is(err, audio.ErrWrite):
 		return T("err.audioFailed") + strings.TrimPrefix(err.Error(), "audio: ")
+	case errors.Is(err, gbsip.ErrInviteTimeout):
+		return T("err.gbsipInviteTimeout")
+	case errors.Is(err, gbsip.ErrBadConfig),
+		errors.Is(err, gbsip.ErrBind),
+		errors.Is(err, gbsip.ErrInvite),
+		errors.Is(err, gbsip.ErrMedia):
+		return T("err.gbsipFailed") + strings.TrimPrefix(err.Error(), "gbsip: ")
+	case errors.Is(err, pull.ErrClosed):
+		return T("err.pullClosed")
+	case errors.Is(err, pull.ErrUnsupported):
+		return T("err.pullUnsupported")
+	case errors.Is(err, pull.ErrBadStream):
+		return T("err.pullBadStream")
+	}
+	var se *pull.StatusError
+	if errors.As(err, &se) {
+		return S("err.pullStatus", se.Status)
 	}
 	return err.Error()
 }

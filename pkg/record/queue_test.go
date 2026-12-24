@@ -12,8 +12,6 @@ import (
 	"testing"
 
 	"github.com/asticode/go-astiav"
-
-	"github.com/xukongzangpusa/cundi/internal/player"
 )
 
 // keyPacket builds a video packet flagged as a keyframe; vidPacket in
@@ -54,8 +52,8 @@ func TestDropIndexPriorities(t *testing.T) {
 			{kind: evParams},
 		}, 0},
 		{"reports only", []recEvent{
-			{kind: evParams, params: player.CodecParams{Video: 1}},
-			{kind: evParams, params: player.CodecParams{Video: 2}},
+			{kind: evParams, params: CodecParams{Video: 1}},
+			{kind: evParams, params: CodecParams{Video: 2}},
 		}, 0},
 	}
 	for _, tc := range cases {
@@ -88,7 +86,7 @@ func TestEnqueueUnderPressureCutsAtGap(t *testing.T) {
 	// The report sits at index 1, just before the oldest non-key packet at
 	// index 2. dropIndex picks index 0 (the oldest non-key) instead, so the
 	// report shifts to index 0 — a blind oldest-drop would have removed it.
-	r.queue[1] = recEvent{kind: evParams, params: player.CodecParams{Video: 7}}
+	r.queue[1] = recEvent{kind: evParams, params: CodecParams{Video: 7}}
 
 	r.enqueue(recEvent{kind: evVideo, pkt: vidPacket([]byte{99}, 99)})
 
@@ -172,7 +170,7 @@ func TestCutClosesFile(t *testing.T) {
 func TestCloseIsIdempotentAndWaits(t *testing.T) {
 	r := NewRecorder(t.TempDir(), "close")
 	// Feed enough work that the writer has something to flush.
-	r.ParamsChanged(player.CodecParams{Video: 1})
+	r.ParamsChanged(CodecParams{Video: 1})
 	var wg sync.WaitGroup
 	errs := make([]error, 3)
 	for i := range errs {

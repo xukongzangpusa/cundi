@@ -9,47 +9,9 @@ import (
 	"bytes"
 
 	"github.com/asticode/go-astiav"
+
+	"github.com/xukongzangpusa/cundi/pkg/record"
 )
-
-// CodecParams is one report of a stream's codec parameters: what the recorder
-// needs to declare its tracks — the codec ids, the extradata, and for audio
-// the channel count and sample rate.
-//
-// CodecParams 是一次流编码参数报告：录像器声明轨道所需——codec id、extradata，
-// 以及音频的声道数与采样率。
-type CodecParams struct {
-	Video         astiav.CodecID
-	VideoExtra    []byte
-	VideoTimeBase astiav.Rational
-	Audio         astiav.CodecID
-	AudioExtra    []byte
-	AudioTimeBase astiav.Rational
-	AudioChannels int
-	AudioRate     int
-}
-
-// PacketSink is the recorder half of a stream. The demuxer hands it a clone of
-// every video and audio packet it reads, so a recorder can save the stream
-// while the decoder keeps playing it. A sink must be cheap to feed: the decode
-// loop runs at frame rate and must never wait on the writer.
-//
-// 录像端：解复用器每读出一个视频/音频包就送它一份克隆，录像因此与播放并行。
-// sink 必须廉价：解码循环按帧率运行，绝不能等录像写入。
-type PacketSink interface {
-	// WriteVideo is handed a clone of one video packet; the caller keeps the
-	// original for the decoder and frees it afterwards.
-	WriteVideo(pkt *astiav.Packet)
-	// WriteAudio is handed a clone of one audio packet.
-	WriteAudio(pkt *astiav.Packet)
-	// ParamsChanged reports the stream's current codec parameters, called once
-	// after the stream opens (or reopens) and again if they change mid-stream.
-	// A recorder compares them with its own to decide whether the stream
-	// switched and needs a fresh file.
-	ParamsChanged(p CodecParams)
-	// Close stops the sink and reports the first error met while flushing.
-	// Packets arriving after it are dropped.
-	Close() error
-}
 
 // recSink is the recorder attached to the stream, guarded by recMu because a
 // recorder is attached off the decode loop (when a cell starts recording) while
@@ -69,7 +31,7 @@ type PacketSink interface {
 // SetRecorder 把录像器挂到流上：之后的每个包都会克隆一份送 sink，直到
 // ClearRecorder 或 Close。播放中途挂载是安全的——解复用器在解码循环上喂 sink，
 // 而 sink 不允许阻塞。
-func (s *Stream) SetRecorder(sink PacketSink) {
+func (s *Stream) SetRecorder(sink record.PacketSink) {
 	s.recMu.Lock()
 	s.recSink = sink
 	s.recMu.Unlock()
@@ -96,7 +58,7 @@ func (s *Stream) ClearRecorder() {
 }
 
 // sink returns the attached recorder, or nil.
-func (s *Stream) sink() PacketSink {
+func (s *Stream) sink() record.PacketSink {
 	s.recMu.Lock()
 	r := s.recSink
 	s.recMu.Unlock()
@@ -151,7 +113,7 @@ func (s *Stream) notifyParams() {
 	if sink == nil {
 		return
 	}
-	var p CodecParams
+	var p record.CodecParams
 	if s.video != nil {
 		cp := s.video.CodecParameters()
 		p.Video, p.VideoExtra, p.VideoTimeBase = cp.CodecID(), cp.ExtraData(), s.video.TimeBase()

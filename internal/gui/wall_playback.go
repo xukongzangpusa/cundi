@@ -19,7 +19,7 @@ import (
 	"github.com/xukongzangpusa/cundi/pkg/capture"
 	"github.com/xukongzangpusa/cundi/pkg/crash"
 	"github.com/xukongzangpusa/cundi/internal/player"
-	"github.com/xukongzangpusa/cundi/internal/pull"
+	"github.com/xukongzangpusa/cundi/pkg/pull"
 )
 
 // ---- cell lifecycle ----

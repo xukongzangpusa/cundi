@@ -22,7 +22,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/pkg/conf"
-	"github.com/xukongzangpusa/cundi/internal/pull"
+	"github.com/xukongzangpusa/cundi/pkg/pull"
 )
 
 // reconnectApp is the player page with a short backoff, so a test that waits for

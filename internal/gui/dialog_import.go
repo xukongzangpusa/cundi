@@ -21,7 +21,7 @@ import (
 
 	"github.com/xukongzangpusa/cundi/pkg/crash"
 	"github.com/xukongzangpusa/cundi/internal/data"
-	"github.com/xukongzangpusa/cundi/internal/pull"
+	"github.com/xukongzangpusa/cundi/pkg/pull"
 )
 
 // The import dialog is the one place a batch of files and addresses becomes

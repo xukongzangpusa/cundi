@@ -37,7 +37,7 @@ const whepMaxAnswer = 1 << 20
 func whepTargets(rawURL string) ([]string, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("pull: WHEP 地址无效: %s", rawURL)
+		return nil, fmt.Errorf("pull: invalid WHEP address: %s", rawURL)
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "webrtcs":
@@ -53,7 +53,7 @@ func whepTargets(rawURL string) ([]string, error) {
 	case "http", "https":
 		return []string{u.String()}, nil
 	default:
-		return nil, fmt.Errorf("pull: 不是 WHEP 地址: %s", rawURL)
+		return nil, fmt.Errorf("pull: not a WHEP address: %s", rawURL)
 	}
 }
 
@@ -96,7 +96,7 @@ func openWHEPSignal(ctx context.Context, target string, o Options) (*Stream, err
 	}
 	pc, err := api.NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
-		return nil, fmt.Errorf("pull: 创建 WebRTC 会话失败: %w", err)
+		return nil, fmt.Errorf("pull: create WebRTC session failed: %w", err)
 	}
 	keep := false
 	stop := make(chan struct{})
@@ -111,14 +111,14 @@ func openWHEPSignal(ctx context.Context, target string, o Options) (*Stream, err
 		if _, err := pc.AddTransceiverFromKind(kind, webrtc.RTPTransceiverInit{
 			Direction: webrtc.RTPTransceiverDirectionRecvonly,
 		}); err != nil {
-			return nil, fmt.Errorf("pull: WebRTC 建立接收轨道失败: %w", err)
+			return nil, fmt.Errorf("pull: WebRTC add receive track failed: %w", err)
 		}
 	}
 	// EasyGBS's /webrtc/play route does not use media tracks at all: it opens its
 	// own SCTP channel and writes raw FLV bytes into it. Offering a channel is what
 	// makes the answer carry an application section the server can use.
 	if _, err := pc.CreateDataChannel("flv", nil); err != nil {
-		return nil, fmt.Errorf("pull: WebRTC 建立数据通道失败: %w", err)
+		return nil, fmt.Errorf("pull: WebRTC create data channel failed: %w", err)
 	}
 
 	// ICE and DTLS failures must surface as a failed open instead of a cell that
@@ -162,24 +162,24 @@ func openWHEPSignal(ctx context.Context, target string, o Options) (*Stream, err
 
 	offer, err := pc.CreateOffer(nil)
 	if err != nil {
-		return nil, fmt.Errorf("pull: 生成 WebRTC 报价失败: %w", err)
+		return nil, fmt.Errorf("pull: create WebRTC offer failed: %w", err)
 	}
 	gathered := webrtc.GatheringCompletePromise(pc)
 	if err := pc.SetLocalDescription(offer); err != nil {
-		return nil, fmt.Errorf("pull: 设置 WebRTC 本地描述失败: %w", err)
+		return nil, fmt.Errorf("pull: set WebRTC local description failed: %w", err)
 	}
 	// WHEP without trickle: the offer must already list every candidate, because
 	// EasyGBS does not accept the PATCH fragments trickle ICE would need.
 	select {
 	case <-gathered:
 	case <-time.After(o.Timeout):
-		return nil, errors.New("pull: 收集 WebRTC 网络候选超时")
+		return nil, errors.New("pull: WebRTC ICE gathering timeout")
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 	local := pc.LocalDescription()
 	if local == nil || local.SDP == "" {
-		return nil, errors.New("pull: WebRTC 本地描述为空")
+		return nil, errors.New("pull: WebRTC local description is empty")
 	}
 
 	answer, err := whepPost(ctx, target, local.SDP, o.Timeout)
@@ -191,7 +191,7 @@ func openWHEPSignal(ctx context.Context, target string, o Options) (*Stream, err
 		Type: webrtc.SDPTypeAnswer,
 		SDP:  answer,
 	}); err != nil {
-		return nil, fmt.Errorf("pull: WHEP 服务端应答无效: %w", err)
+		return nil, fmt.Errorf("pull: invalid WHEP server answer: %w", err)
 	}
 	if err := whepWaitConnected(ctx, pc, states, o.Timeout); err != nil {
 		return nil, err
@@ -251,7 +251,7 @@ waitMedia:
 			firstFLV = part
 			break waitMedia
 		case <-waitMedia.C:
-			return nil, fmt.Errorf("%w（WHEP 会话没有收到视频）", ErrBadStream)
+			return nil, fmt.Errorf("%w (WHEP session received no video)", ErrBadStream)
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -268,7 +268,7 @@ waitMedia:
 		if codecErr != nil {
 			return nil, codecErr
 		}
-		return nil, fmt.Errorf("%w（WHEP 会话没有协商出 H264/H265 视频）", ErrBadStream)
+		return nil, fmt.Errorf("%w (WHEP session negotiated no H264/H265 video)", ErrBadStream)
 	}
 
 	var audioParams *flvAudioParams
@@ -342,7 +342,7 @@ func whepAPI() (*webrtc.API, error) {
 		}
 		for _, codec := range video {
 			if err := engine.RegisterCodec(codec, webrtc.RTPCodecTypeVideo); err != nil {
-				whepAPIError = fmt.Errorf("pull: 注册 WebRTC 视频编码失败: %w", err)
+				whepAPIError = fmt.Errorf("pull: register WebRTC video codec failed: %w", err)
 				return
 			}
 		}
@@ -367,7 +367,7 @@ func whepAPI() (*webrtc.API, error) {
 		}
 		for _, codec := range audio {
 			if err := engine.RegisterCodec(codec, webrtc.RTPCodecTypeAudio); err != nil {
-				whepAPIError = fmt.Errorf("pull: 注册 WebRTC 音频编码失败: %w", err)
+				whepAPIError = fmt.Errorf("pull: register WebRTC audio codec failed: %w", err)
 				return
 			}
 		}
@@ -384,13 +384,13 @@ func whepAPI() (*webrtc.API, error) {
 		mid := webrtc.RTPHeaderExtensionCapability{URI: sdp.SDESMidURI}
 		for _, kind := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeVideo, webrtc.RTPCodecTypeAudio} {
 			if err := engine.RegisterHeaderExtension(mid, kind); err != nil {
-				whepAPIError = fmt.Errorf("pull: 注册 WebRTC 头扩展失败: %w", err)
+				whepAPIError = fmt.Errorf("pull: register WebRTC header extension failed: %w", err)
 				return
 			}
 		}
 		registry := &interceptor.Registry{}
 		if err := webrtc.RegisterDefaultInterceptors(engine, registry); err != nil {
-			whepAPIError = fmt.Errorf("pull: 初始化 WebRTC 拦截器失败: %w", err)
+			whepAPIError = fmt.Errorf("pull: init WebRTC interceptor failed: %w", err)
 			return
 		}
 		whepAPISingle = webrtc.NewAPI(
@@ -417,7 +417,7 @@ func whepPost(ctx context.Context, target, offer string, timeout time.Duration) 
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(offer))
 	if err != nil {
-		return "", fmt.Errorf("pull: WHEP 信令请求无效: %w", err)
+		return "", fmt.Errorf("pull: invalid WHEP signaling request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/sdp")
 	req.Header.Set("Accept", "application/sdp")
@@ -426,7 +426,7 @@ func whepPost(ctx context.Context, target, offer string, timeout time.Duration) 
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("pull: WHEP 信令失败: %w", err)
+		return "", fmt.Errorf("pull: WHEP signaling failed: %w", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, whepMaxAnswer))
@@ -434,7 +434,7 @@ func whepPost(ctx context.Context, target, offer string, timeout time.Duration) 
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("pull: 读取 WHEP 应答失败: %w", err)
+		return "", fmt.Errorf("pull: read WHEP answer failed: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		status := resp.Status
@@ -447,7 +447,7 @@ func whepPost(ctx context.Context, target, offer string, timeout time.Duration) 
 		return "", &StatusError{URL: target, Code: resp.StatusCode, Status: status}
 	}
 	if strings.TrimSpace(string(body)) == "" {
-		return "", fmt.Errorf("%w（WHEP 应答为空）", ErrBadStream)
+		return "", fmt.Errorf("%w (empty WHEP answer)", ErrBadStream)
 	}
 	return string(body), nil
 }
@@ -539,7 +539,7 @@ func whepAnswerCodecs(answer string) (whepCodecs, error) {
 	}
 	flush()
 	if !out.hasVideo && !out.hasAudio {
-		return out, fmt.Errorf("%w（WHEP 应答里没有可封装的 H264/H265/G711）", ErrBadStream)
+		return out, fmt.Errorf("%w (WHEP answer has no muxable H264/H265/G711)", ErrBadStream)
 	}
 	return out, nil
 }
@@ -556,10 +556,10 @@ func whepWaitConnected(ctx context.Context, pc *webrtc.PeerConnection, states <-
 			case webrtc.PeerConnectionStateConnected:
 				return nil
 			case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
-				return fmt.Errorf("pull: WebRTC 连接失败（%s）", state)
+				return fmt.Errorf("pull: WebRTC connection failed (%s)", state)
 			}
 		case <-timer.C:
-			return errors.New("pull: WebRTC 连接超时")
+			return errors.New("pull: WebRTC connection timeout")
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -595,11 +595,11 @@ func writeWHEPFLV(pw *io.PipeWriter, first []byte, parts <-chan []byte, states <
 			reset()
 		case state := <-states:
 			if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed {
-				_ = pw.CloseWithError(fmt.Errorf("pull: WebRTC 连接已断开（%s）", state))
+				_ = pw.CloseWithError(fmt.Errorf("pull: WebRTC connection disconnected (%s)", state))
 				return
 			}
 		case <-timer.C:
-			_ = pw.CloseWithError(errors.New("pull: WHEP 数据通道长时间没有数据"))
+			_ = pw.CloseWithError(errors.New("pull: WHEP data channel idle for too long"))
 			return
 		case <-stop:
 			return
@@ -665,7 +665,7 @@ func readWHEPVideo(track *webrtc.TrackRemote, mux *flvMuxer, codec flvVideoCodec
 		_ = track.SetReadDeadline(time.Now().Add(timeout))
 		pkt, _, err := track.ReadRTP()
 		if err != nil {
-			fail(fmt.Errorf("pull: WHEP 视频接收中断: %w", err))
+			fail(fmt.Errorf("pull: WHEP video receive interrupted: %w", err))
 			return
 		}
 		ready, gap := reorder.push(whepPacket{

@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/xukongzangpusa/cundi/pkg/crash"
-	"github.com/xukongzangpusa/cundi/internal/record"
+	"github.com/xukongzangpusa/cundi/pkg/record"
 )
 
 // recordRootDefault is where recordings live unless the operator picked a

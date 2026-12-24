@@ -120,7 +120,7 @@ func openSegment(path string, video, audio *fmp4InitTrack) (*segmentWriter, erro
 	sw.init = &fmp4.Init{Tracks: tracks}
 	if err := sw.init.Marshal(f); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("record: 写入初始化块失败: %w", err)
+		return nil, fmt.Errorf("record: write init segment failed: %w", err)
 	}
 	return sw, nil
 }
@@ -301,10 +301,10 @@ func (sw *segmentWriter) flushPart() error {
 	}
 	sb := &seekBuffer{}
 	if err := part.Marshal(sb); err != nil {
-		return fmt.Errorf("record: 写入分片失败: %w", err)
+		return fmt.Errorf("record: write fragment failed: %w", err)
 	}
 	if _, err := sw.bw.Write(sb.buf); err != nil {
-		return fmt.Errorf("record: 写入分片失败: %w", err)
+		return fmt.Errorf("record: write fragment failed: %w", err)
 	}
 	sw.partSeq++
 	if v != nil {

@@ -7,6 +7,7 @@ package player
 import (
 	"context"
 	"errors"
+	"github.com/xukongzangpusa/cundi/pkg/record"
 	"io"
 	"path/filepath"
 	"sync"
@@ -59,7 +60,7 @@ func (c *countingSink) bytes() int {
 // so the test can prove an audio-only stream reaches a recorder at all.
 type captureSink struct {
 	mu     sync.Mutex
-	params []CodecParams
+	params []record.CodecParams
 	video  int
 	audio  int
 }
@@ -74,16 +75,16 @@ func (c *captureSink) WriteAudio(pkt *astiav.Packet) {
 	c.audio++
 	c.mu.Unlock()
 }
-func (c *captureSink) ParamsChanged(p CodecParams) {
+func (c *captureSink) ParamsChanged(p record.CodecParams) {
 	c.mu.Lock()
 	c.params = append(c.params, p)
 	c.mu.Unlock()
 }
 func (c *captureSink) Close() error { return nil }
-func (c *captureSink) counts() (int, int, []CodecParams) {
+func (c *captureSink) counts() (int, int, []record.CodecParams) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.audio, c.video, append([]CodecParams(nil), c.params...)
+	return c.audio, c.video, append([]record.CodecParams(nil), c.params...)
 }
 
 // TestAudioOnlyOpensAndShowsPlaceholder is the regression for the old probe,

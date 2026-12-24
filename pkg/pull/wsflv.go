@@ -59,7 +59,7 @@ type wsConn struct {
 func openWSFLV(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 	conn, err := dialWS(ctx, rawURL, o.Timeout)
 	if err != nil {
-		return nil, fmt.Errorf("pull: 连接 WS-FLV 失败: %w", err)
+		return nil, fmt.Errorf("pull: connect WS-FLV failed: %w", err)
 	}
 	pr, pw := io.Pipe()
 	st := newStream(ProtoWSFLV, "flv", pr)
@@ -117,7 +117,7 @@ func dialWS(ctx context.Context, rawURL string, timeout time.Duration) (*wsConn,
 		return nil, err
 	}
 	if u.Scheme != "ws" && u.Scheme != "wss" {
-		return nil, fmt.Errorf("不是 WebSocket 地址: %s", u.Scheme)
+		return nil, fmt.Errorf("not a WebSocket address: %s", u.Scheme)
 	}
 	host := u.Host
 	if u.Port() == "" {
@@ -190,11 +190,11 @@ func dialWS(ctx context.Context, rawURL string, timeout time.Duration) (*wsConn,
 	want := wsAccept(key)
 	if got := headers.Get("Sec-WebSocket-Accept"); got != want {
 		_ = conn.Close()
-		return nil, errors.New("WebSocket 握手校验失败")
+		return nil, errors.New("WebSocket handshake validation failed")
 	}
 	if !strings.EqualFold(headers.Get("Upgrade"), "websocket") {
 		_ = conn.Close()
-		return nil, errors.New("WebSocket 响应缺少 Upgrade 头")
+		return nil, errors.New("WebSocket response missing Upgrade header")
 	}
 	return &wsConn{Conn: conn, br: br}, nil
 }
@@ -246,7 +246,7 @@ func (c *wsConn) readFrame() (byte, []byte, error) {
 		n = binary.BigEndian.Uint64(ext)
 	}
 	if n > wsMaxFrame {
-		return 0, nil, fmt.Errorf("WebSocket 帧过大: %d", n)
+		return 0, nil, fmt.Errorf("WebSocket frame too large: %d", n)
 	}
 	var mask []byte
 	if masked {

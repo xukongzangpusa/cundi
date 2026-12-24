@@ -8,7 +8,7 @@ package gui
 import (
 	"testing"
 
-	"github.com/xukongzangpusa/cundi/internal/gbsip"
+	"github.com/xukongzangpusa/cundi/pkg/gbsip"
 )
 
 func gbFormOK() *gbState {

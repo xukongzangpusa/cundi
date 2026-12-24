@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xukongzangpusa/cundi/internal/pull"
+	"github.com/xukongzangpusa/cundi/pkg/pull"
 )
 
 // TestProbeGB28181Decode plays a real session through the path a window uses —

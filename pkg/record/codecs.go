@@ -7,6 +7,7 @@ package record
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 
 	"github.com/asticode/go-astiav"
@@ -90,7 +91,7 @@ func (p trackParams) videoInitTrack(id int, fallback func() ([]byte, error)) (*f
 		}
 		codec = &mcodecs.H265{VPS: vps, SPS: sps, PPS: pps}
 	default:
-		return nil, fmt.Errorf("record: 不支持的视频编码 %s", p.codecID)
+		return nil, fmt.Errorf("record: unsupported video codec %s", p.codecID)
 	}
 	return &fmp4InitTrack{ID: id, TimeScale: 90000, Codec: codec}, nil
 }
@@ -112,7 +113,7 @@ func (p trackParams) audioInitTrack(id int) (*fmp4InitTrack, error) {
 		asc := mpeg4audio.AudioSpecificConfig{}
 		if len(p.extra) > 0 {
 			if err := asc.Unmarshal(p.extra); err != nil {
-				return nil, fmt.Errorf("record: 解析 AAC 配置失败: %w", err)
+				return nil, fmt.Errorf("record: parse AAC config failed: %w", err)
 			}
 		}
 		codec = &mcodecs.MPEG4Audio{Config: asc}
@@ -127,7 +128,7 @@ func (p trackParams) audioInitTrack(id int) (*fmp4InitTrack, error) {
 		astiav.CodecIDPcmU8:
 		codec, scale = p.flacTrack()
 	default:
-		return nil, fmt.Errorf("record: 不支持的音频编码 %s", p.codecID)
+		return nil, fmt.Errorf("record: unsupported audio codec %s", p.codecID)
 	}
 	return &fmp4InitTrack{ID: id, TimeScale: scale, Codec: codec}, nil
 }
@@ -207,7 +208,7 @@ func h264Params(extra []byte, fallback func() ([]byte, error)) (sps, pps []byte,
 		}
 	}
 	if len(sps) == 0 || len(pps) == 0 {
-		return nil, nil, fmt.Errorf("record: 流里没有 H.264 参数集")
+		return nil, nil, errors.New("record: no H.264 parameter sets in stream")
 	}
 	return sps, pps, nil
 }
@@ -259,7 +260,7 @@ func h265Params(extra []byte, fallback func() ([]byte, error)) (vps, sps, pps []
 		}
 	}
 	if len(vps) == 0 || len(sps) == 0 || len(pps) == 0 {
-		return nil, nil, nil, fmt.Errorf("record: 流里没有 H.265 参数集")
+		return nil, nil, nil, errors.New("record: no H.265 parameter sets in stream")
 	}
 	return vps, sps, pps, nil
 }

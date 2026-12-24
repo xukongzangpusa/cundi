@@ -6,6 +6,7 @@ package pull
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -59,11 +60,11 @@ func watchClose(ctx context.Context, closeFn func()) (done func()) {
 func rtspTarget(rawURL string) (string, gortsplib.Protocol, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return "", 0, fmt.Errorf("pull: RTSP 地址无效: %w", err)
+		return "", 0, fmt.Errorf("pull: invalid RTSP address: %w", err)
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "rtsp" && scheme != "rtsps" {
-		return "", 0, fmt.Errorf("pull: 不是 RTSP 地址: %s", rawURL)
+		return "", 0, fmt.Errorf("pull: not an RTSP address: %s", rawURL)
 	}
 	proto := gortsplib.ProtocolTCP
 	q := u.Query()
@@ -88,7 +89,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 	}
 	u, err := base.ParseURL(raw)
 	if err != nil {
-		return nil, fmt.Errorf("pull: RTSP 地址无效: %w", err)
+		return nil, fmt.Errorf("pull: invalid RTSP address: %w", err)
 	}
 
 	dialer := &net.Dialer{Timeout: o.Timeout}
@@ -107,7 +108,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 	}
 	if err := c.Start(); err != nil {
 		c.Close()
-		return nil, fmt.Errorf("pull: 连接 RTSP 失败: %w", err)
+		return nil, fmt.Errorf("pull: connect RTSP failed: %w", err)
 	}
 	watcher := watchClose(ctx, c.Close)
 	fail := func(err error) (*Stream, error) {
@@ -118,7 +119,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 
 	desc, _, err := c.Describe(u)
 	if err != nil {
-		return fail(fmt.Errorf("pull: RTSP 无法获取媒体描述: %w", err))
+		return fail(fmt.Errorf("pull: RTSP cannot get media description: %w", err))
 	}
 
 	var (
@@ -148,7 +149,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		}
 	}
 	if videoMedia == nil && audioMedia == nil {
-		return fail(fmt.Errorf("%w（RTSP 流里没有 H264/H265/AAC/MP3/G711）", ErrBadStream))
+		return fail(fmt.Errorf("%w (RTSP stream has no H264/H265/AAC/MP3/G711)", ErrBadStream))
 	}
 
 	var h264Dec *rtph264.Decoder
@@ -163,7 +164,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 			h265Dec, err = h265Format.CreateDecoder()
 		}
 		if err != nil {
-			return fail(fmt.Errorf("pull: RTSP 视频解包失败: %w", err))
+			return fail(fmt.Errorf("pull: RTSP video depacketize failed: %w", err))
 		}
 	}
 	if audioMedia != nil {
@@ -176,7 +177,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 			g711Dec, err = g711Format.CreateDecoder()
 		}
 		if err != nil {
-			return fail(fmt.Errorf("pull: RTSP 音频解包失败: %w", err))
+			return fail(fmt.Errorf("pull: RTSP audio depacketize failed: %w", err))
 		}
 	}
 
@@ -203,7 +204,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		case flvAudioAAC:
 			cfg, cerr := aacFormat.Config.Marshal()
 			if cerr != nil {
-				return closeAll(fmt.Errorf("pull: RTSP AAC 配置无效: %w", cerr))
+				return closeAll(fmt.Errorf("pull: invalid RTSP AAC config: %w", cerr))
 			}
 			audioParams.Config = cfg
 			audioParams.SampleHz = aacFormat.ClockRate()
@@ -228,7 +229,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		}
 		medi.Formats = []format.Format{forma}
 		if _, err := c.Setup(desc.BaseURL, &medi, 0, 0); err != nil {
-			return closeAll(fmt.Errorf("pull: RTSP 建立会话失败: %w", err))
+			return closeAll(fmt.Errorf("pull: RTSP setup session failed: %w", err))
 		}
 		if vcodec == flvVideoH264 {
 			c.OnPacketRTP(&medi, forma, func(pkt *rtp.Packet) {
@@ -269,7 +270,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		}
 		medi.Formats = []format.Format{forma}
 		if _, err := c.Setup(desc.BaseURL, &medi, 0, 0); err != nil {
-			return closeAll(fmt.Errorf("pull: RTSP 建立音频会话失败: %w", err))
+			return closeAll(fmt.Errorf("pull: RTSP setup audio session failed: %w", err))
 		}
 		switch acodec {
 		case flvAudioAAC:
@@ -312,7 +313,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 	}
 
 	if _, err := c.Play(nil); err != nil {
-		return closeAll(fmt.Errorf("pull: RTSP 开始播放失败: %w", err))
+		return closeAll(fmt.Errorf("pull: RTSP PLAY failed: %w", err))
 	}
 	watcher()
 
@@ -323,7 +324,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		// Wait returns when the session ends, either because Close ran or the
 		// camera dropped; closing the writer is what wakes FFmpeg's read.
 		_ = c.Wait()
-		_ = pw.CloseWithError(fmt.Errorf("pull: RTSP 连接结束"))
+		_ = pw.CloseWithError(errors.New("pull: RTSP connection ended"))
 	}()
 	return st, nil
 }
