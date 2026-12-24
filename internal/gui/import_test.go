@@ -261,11 +261,11 @@ func TestOpenFilesStartAtFirstWindow(t *testing.T) {
 	l.playerPage.split = 4
 	l.reloadLibrary()
 	l.selectPlayerCell(1)
-	first, err := filepath.Abs(filepath.Join("..", "player", "testdata", "av.flv"))
+	first, err := filepath.Abs(filepath.Join("..", "..", "pkg", "player", "testdata", "av.flv"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := filepath.Abs(filepath.Join("..", "player", "testdata", "sample.flv"))
+	second, err := filepath.Abs(filepath.Join("..", "..", "pkg", "player", "testdata", "sample.flv"))
 	if err != nil {
 		t.Fatal(err)
 	}

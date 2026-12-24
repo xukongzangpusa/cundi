@@ -12,7 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/xukongzangpusa/cundi/internal/player"
+	"github.com/xukongzangpusa/cundi/pkg/player"
 )
 
 // ---- 流信息 ----

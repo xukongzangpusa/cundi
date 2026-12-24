@@ -129,7 +129,7 @@ func (s *Stream) open() error {
 	err := s.fc.OpenInput(s.url, nil, dict)
 	s.deadline.Store(0)
 	if err != nil {
-		return fmt.Errorf("player: 打开 %s 失败: %w", s.url, err)
+		return fmt.Errorf("player: cannot open %s: %w", s.url, err)
 	}
 	return s.probe()
 }
@@ -139,11 +139,11 @@ func (s *Stream) open() error {
 // the puller's pipe, and the input format is fixed so FFmpeg never probes a URL.
 func (s *Stream) openSource() error {
 	if s.format == "" {
-		return errors.New("player: 自定义源必须指定封装格式")
+		return errors.New("player: custom source requires a format")
 	}
 	in := astiav.FindInputFormat(s.format)
 	if in == nil {
-		return fmt.Errorf("player: 不支持的封装格式 %q", s.format)
+		return fmt.Errorf("player: unsupported container format %q", s.format)
 	}
 	// No seek callback: avio marks any input with one as seekable, and the FLV
 	// demuxer then jumps to the end to guess a duration. A live pull cannot
@@ -151,7 +151,7 @@ func (s *Stream) openSource() error {
 	// tag after it unreadable.
 	pb, err := astiav.AllocIOContext(32*1024, false, s.readSource, nil, nil)
 	if err != nil {
-		return fmt.Errorf("player: 创建自定义 IO 失败: %w", err)
+		return fmt.Errorf("player: create custom IO failed: %w", err)
 	}
 	s.pb = pb
 	s.fc.SetPb(pb)
@@ -170,7 +170,7 @@ func (s *Stream) openSource() error {
 	err = s.fc.OpenInput("", in, dict)
 	s.deadline.Store(0)
 	if err != nil {
-		return fmt.Errorf("player: 打开 %s 流失败: %w", s.format, err)
+		return fmt.Errorf("player: open %s stream failed: %w", s.format, err)
 	}
 	return s.probe()
 }
@@ -212,7 +212,7 @@ func (s *Stream) probe() error {
 	err := s.fc.FindStreamInfo(nil)
 	s.deadline.Store(0)
 	if err != nil {
-		return fmt.Errorf("player: 读取流信息失败: %w", err)
+		return fmt.Errorf("player: find stream info failed: %w", err)
 	}
 
 	stream, codec, verr := s.fc.FindBestStream(astiav.MediaTypeVideo, -1, -1)
@@ -232,7 +232,7 @@ func (s *Stream) probe() error {
 	}
 	if s.video == nil {
 		if s.audioStream == nil {
-			return fmt.Errorf("player: 没有可解码的视频或音频流: %w", verr)
+			return fmt.Errorf("%w: %v", ErrNoMedia, verr)
 		}
 		s.audioOnly = true
 	}
@@ -260,7 +260,7 @@ func (s *Stream) probe() error {
 
 	s.pkt = astiav.AllocPacket()
 	if s.pkt == nil {
-		return errors.New("player: 分配包缓冲失败")
+		return errors.New("player: cannot allocate packet")
 	}
 	if s.audioOnly {
 		// No decoder is opened, so the picture and scaler buffers are never
@@ -273,7 +273,7 @@ func (s *Stream) probe() error {
 		s.dst = astiav.AllocFrame()
 		s.img = &image.RGBA{}
 		if s.src == nil || s.dst == nil {
-			return errors.New("player: 分配帧缓冲失败")
+			return errors.New("player: cannot allocate frame")
 		}
 		if err := s.openCodec(); err != nil {
 			return err
@@ -299,7 +299,7 @@ func (s *Stream) probe() error {
 	// a picture without touching the network on the creating thread.
 	f, err := s.nextFrame()
 	if err != nil {
-		return fmt.Errorf("player: 首帧解码失败: %w", err)
+		return fmt.Errorf("player: decode first frame failed: %w", err)
 	}
 	s.pending = &f
 	return nil
@@ -382,7 +382,7 @@ func (s *Stream) openCodec() error {
 	s.hwDevice = false
 	if err := cc.Open(s.codec, nil); err != nil {
 		cc.Free()
-		return fmt.Errorf("player: 打开解码器失败: %w", err)
+		return fmt.Errorf("player: open decoder failed: %w", err)
 	}
 	s.cc = cc
 	return nil
@@ -394,11 +394,11 @@ func (s *Stream) openCodec() error {
 func (s *Stream) newCodecContext() (*astiav.CodecContext, error) {
 	cc := astiav.AllocCodecContext(s.codec)
 	if cc == nil {
-		return nil, errors.New("player: 分配解码器失败")
+		return nil, errors.New("player: cannot allocate decoder")
 	}
 	if err := cc.FromCodecParameters(s.video.CodecParameters()); err != nil {
 		cc.Free()
-		return nil, fmt.Errorf("player: 配置解码器失败: %w", err)
+		return nil, fmt.Errorf("player: configure decoder failed: %w", err)
 	}
 	// LOW_DELAY has the decoder emit a picture as soon as it can instead of
 	// holding it for reordering; it is what a live low-latency pull wants, and it
@@ -436,7 +436,7 @@ func (s *Stream) nextFrame() (ui.VideoFrame, error) {
 	for {
 		if s.cc == nil {
 			// A failed Rewind freed the decoder without reopening one.
-			return ui.VideoFrame{}, errors.New("player: 解码器不可用")
+			return ui.VideoFrame{}, errors.New("player: decoder unavailable")
 		}
 		err := s.cc.ReceiveFrame(s.src)
 		if err == nil {
@@ -469,7 +469,7 @@ func (s *Stream) nextFrame() (ui.VideoFrame, error) {
 				if s.src.Width() != s.cc.Width() || s.src.Height() != s.cc.Height() {
 					s.src.Unref()
 					if !s.fallbackSoftware() {
-						return ui.VideoFrame{}, errors.New("player: 分辨率切换后重建解码器失败")
+						return ui.VideoFrame{}, errors.New("player: failed to reopen decoder after resolution change")
 					}
 					continue
 				}
@@ -499,7 +499,7 @@ func (s *Stream) nextFrame() (ui.VideoFrame, error) {
 			if (s.hwPixelFormat != astiav.PixelFormatNone || s.hwDevice) && s.fallbackSoftware() {
 				continue
 			}
-			return ui.VideoFrame{}, fmt.Errorf("player: 解码失败: %w", err)
+			return ui.VideoFrame{}, fmt.Errorf("player: decode failed: %w", err)
 		}
 		// The decoder is drained; once the input has ended there is nothing left.
 		if !s.sendQueued() {
@@ -510,7 +510,7 @@ func (s *Stream) nextFrame() (ui.VideoFrame, error) {
 					s.flushed = true
 					if ferr := s.cc.SendPacket(nil); ferr != nil &&
 						!errors.Is(ferr, astiav.ErrEof) && !errors.Is(ferr, astiav.ErrEagain) {
-						return ui.VideoFrame{}, fmt.Errorf("player: 冲刷解码器失败: %w", ferr)
+						return ui.VideoFrame{}, fmt.Errorf("player: flush decoder failed: %w", ferr)
 					}
 					continue
 				}
@@ -606,7 +606,7 @@ func (s *Stream) readPacket() error {
 			s.eof = true
 			return nil
 		}
-		return fmt.Errorf("player: 读取流失败: %w", rerr)
+		return fmt.Errorf("player: read frame failed: %w", rerr)
 	}
 	// A recorder attached from the main thread flagged a parameter re-report.
 	// Reading the codec parameters here, on the decode loop, is the only safe
@@ -655,7 +655,7 @@ func (s *Stream) readPacket() error {
 		s.pkt.Unref()
 		// Losing a video packet silently would corrupt every following picture
 		// until the next keyframe; ending the stream lets the cell reconnect.
-		return errors.New("player: 复制视频包失败")
+		return errors.New("player: failed to clone video packet")
 	}
 	s.vqueue = append(s.vqueue, cp)
 	s.feedRecorder(s.pkt)
@@ -746,13 +746,13 @@ func (s *Stream) convert(src *astiav.Frame) (ui.VideoFrame, error) {
 			astiav.NewSoftwareScaleContextFlags(astiav.SoftwareScaleContextFlagBilinear),
 		)
 		if err != nil {
-			return ui.VideoFrame{}, fmt.Errorf("player: 创建缩放上下文失败: %w", err)
+			return ui.VideoFrame{}, fmt.Errorf("player: create scale context failed: %w", err)
 		}
 		s.sws, s.swsW, s.swsH, s.swsFormat = ctx, srcW, srcH, srcFmt
 		s.swsDstW, s.swsDstH = dstW, dstH
 	}
 	if err := s.sws.ScaleFrame(src, s.dst); err != nil {
-		return ui.VideoFrame{}, fmt.Errorf("player: 缩放失败: %w", err)
+		return ui.VideoFrame{}, fmt.Errorf("player: scale failed: %w", err)
 	}
 	// av_image_copy_to_buffer with align=1 packs the picture tightly, so the
 	// stride is exactly four bytes per pixel. Copying into the reused buffer
@@ -767,7 +767,7 @@ func (s *Stream) convert(src *astiav.Frame) (ui.VideoFrame, error) {
 	}
 	pix := s.pix[:need]
 	if _, err := s.dst.ImageCopyToBuffer(pix, 1); err != nil {
-		return ui.VideoFrame{}, fmt.Errorf("player: 转换图像失败: %w", err)
+		return ui.VideoFrame{}, fmt.Errorf("player: image conversion failed: %w", err)
 	}
 	s.img = &image.RGBA{Pix: pix, Stride: 4 * w, Rect: image.Rect(0, 0, w, h)}
 	s.decoded.Add(1)

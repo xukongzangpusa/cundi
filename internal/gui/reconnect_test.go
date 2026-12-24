@@ -53,7 +53,7 @@ type flvServer struct {
 
 func newFLVServer(t *testing.T, refuse int, status int) *flvServer {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join("..", "player", "testdata", "av.flv"))
+	body, err := os.ReadFile(filepath.Join("..", "..", "pkg", "player", "testdata", "av.flv"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestRetryableRetriesEveryServerState(t *testing.T) {
 // without touching the cell the retry goroutines are writing.
 func flapServer(t *testing.T) *flvServer {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join("..", "player", "testdata", "av.flv"))
+	body, err := os.ReadFile(filepath.Join("..", "..", "pkg", "player", "testdata", "av.flv"))
 	if err != nil {
 		t.Fatal(err)
 	}

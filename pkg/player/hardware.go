@@ -101,7 +101,7 @@ func (s *Stream) downloadFrame(hw *astiav.Frame) error {
 	if s.sw == nil {
 		s.sw = astiav.AllocFrame()
 		if s.sw == nil {
-			return errors.New("player: 分配软件帧失败")
+			return errors.New("player: cannot allocate software frame")
 		}
 	} else if s.sw.Width() != hw.Width() || s.sw.Height() != hw.Height() {
 		s.sw.Unref()
@@ -110,7 +110,7 @@ func (s *Stream) downloadFrame(hw *astiav.Frame) error {
 	if err != nil {
 		s.sw.Unref()
 		if err = hw.TransferHardwareData(s.sw); err != nil {
-			return fmt.Errorf("player: 读取硬件帧失败: %w", err)
+			return fmt.Errorf("player: read hardware frame failed: %w", err)
 		}
 	}
 	s.sw.SetPts(hw.Pts())

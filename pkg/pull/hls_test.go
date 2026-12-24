@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xukongzangpusa/cundi/internal/player"
+	"github.com/xukongzangpusa/cundi/pkg/player"
 )
 
 // hlsWindowServer serves a live playlist whose window slides forward one

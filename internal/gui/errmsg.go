@@ -12,6 +12,7 @@ import (
 	"github.com/xukongzangpusa/cundi/pkg/audio"
 	"github.com/xukongzangpusa/cundi/pkg/capture"
 	"github.com/xukongzangpusa/cundi/pkg/gbsip"
+	"github.com/xukongzangpusa/cundi/pkg/player"
 	"github.com/xukongzangpusa/cundi/pkg/pull"
 )
 
@@ -58,6 +59,14 @@ func message(err error) string {
 		return T("err.pullUnsupported")
 	case errors.Is(err, pull.ErrBadStream):
 		return T("err.pullBadStream")
+	case errors.Is(err, player.ErrNoMedia):
+		return T("err.playerNoMedia")
+	case errors.Is(err, player.ErrNoAudio):
+		return T("err.playerNoAudio")
+	case errors.Is(err, player.ErrNotSeekable):
+		return T("err.playerNotSeekable")
+	case errors.Is(err, player.ErrClosed):
+		return T("err.playerClosed")
 	}
 	var se *pull.StatusError
 	if errors.As(err, &se) {

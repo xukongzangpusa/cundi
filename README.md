@@ -334,7 +334,7 @@ long-running walls should prune these folders by hand.
 | --- | --- |
 | `cmd/cundi` | entry point, config resolution, window shell |
 | `internal/gui` | state and the native view: wall, play list, menus, dialogs, peer windows |
-| `internal/player` | FFmpeg demux/decode, audio clock, stream information, packet sink for recording |
+| `pkg/player` | FFmpeg demux/decode, audio clock, stream information, packet sink for recording |
 | `pkg/gbsip` | GB28181 SIP INVITE / ACK / BYE and RTP media receive |
 | `pkg/pull` | HTTP-FLV / WS-FLV / HLS / RTMP / RTSP / WHEP pulls, repackaged as FLV |
 | `pkg/record` | fMP4 recording: one file per hour, FLAC audio, parameter-change rotation |

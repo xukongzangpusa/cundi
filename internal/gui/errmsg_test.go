@@ -13,6 +13,7 @@ import (
 	"github.com/xukongzangpusa/cundi/pkg/audio"
 	"github.com/xukongzangpusa/cundi/pkg/capture"
 	"github.com/xukongzangpusa/cundi/pkg/gbsip"
+	"github.com/xukongzangpusa/cundi/pkg/player"
 	"github.com/xukongzangpusa/cundi/pkg/pull"
 )
 
@@ -95,6 +96,30 @@ func TestMessageLocalizesPkgErrors(t *testing.T) {
 			err:  &pull.StatusError{Code: 401, Status: "401 Unauthorized"},
 			zh:   "服务端返回 401 Unauthorized",
 			en:   "Server returned 401 Unauthorized",
+		},
+		{
+			name: "player no media",
+			err:  fmt.Errorf("%w: invalid data", player.ErrNoMedia),
+			zh:   "流里没有可解码的视频或音频轨",
+			en:   "Stream has no decodable video or audio track",
+		},
+		{
+			name: "player no audio",
+			err:  player.ErrNoAudio,
+			zh:   "这个流没有音频轨",
+			en:   "Stream has no audio track",
+		},
+		{
+			name: "player not seekable",
+			err:  fmt.Errorf("%w: seek denied", player.ErrNotSeekable),
+			zh:   "这个流不能回绕",
+			en:   "Stream cannot rewind",
+		},
+		{
+			name: "player closed",
+			err:  player.ErrClosed,
+			zh:   "播放流已关闭",
+			en:   "Playback stream closed",
 		},
 	}
 	for _, tc := range cases {

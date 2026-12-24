@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xukongzangpusa/cundi/internal/player"
+	"github.com/xukongzangpusa/cundi/pkg/player"
 )
 
 // TestWHEPLiveDecodes is the end-to-end check for a real WHEP endpoint: pion

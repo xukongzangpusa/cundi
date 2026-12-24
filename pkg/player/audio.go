@@ -76,7 +76,7 @@ type audioChain struct {
 // enabling a stream without audio closes sink and returns an error.
 func (s *Stream) EnableAudio(sink AudioSink) error {
 	if sink == nil {
-		return errors.New("player: 音频输出不能为空")
+		return errors.New("player: audio sink must not be nil")
 	}
 	s.audioMu.Lock()
 	defer s.audioMu.Unlock()
@@ -86,7 +86,7 @@ func (s *Stream) EnableAudio(sink AudioSink) error {
 	}
 	if s.audioStream == nil {
 		_ = sink.Close()
-		return errors.New("player: 这个流没有音频轨")
+		return ErrNoAudio
 	}
 	if s.audio != nil {
 		// Swapping sinks keeps the decoder: the same PCM just goes elsewhere.
@@ -122,19 +122,19 @@ func (s *Stream) AudioEnabled() bool {
 func (s *Stream) newAudioChain(sink AudioSink) (*audioChain, error) {
 	codec := astiav.FindDecoder(s.audioStream.CodecParameters().CodecID())
 	if codec == nil {
-		return nil, errors.New("player: 没有可用的音频解码器")
+		return nil, errors.New("player: no audio decoder available")
 	}
 	cc := astiav.AllocCodecContext(codec)
 	if cc == nil {
-		return nil, errors.New("player: 分配音频解码器失败")
+		return nil, errors.New("player: cannot allocate audio decoder")
 	}
 	if err := cc.FromCodecParameters(s.audioStream.CodecParameters()); err != nil {
 		cc.Free()
-		return nil, fmt.Errorf("player: 配置音频解码器失败: %w", err)
+		return nil, fmt.Errorf("player: configure audio decoder failed: %w", err)
 	}
 	if err := cc.Open(codec, nil); err != nil {
 		cc.Free()
-		return nil, fmt.Errorf("player: 打开音频解码器失败: %w", err)
+		return nil, fmt.Errorf("player: open audio decoder failed: %w", err)
 	}
 	// The resampler is created lazily in convert, which knows the input frame's
 	// actual rate and layout; an HLS discontinuity can change them mid-stream.
@@ -147,7 +147,7 @@ func (s *Stream) newAudioChain(sink AudioSink) (*audioChain, error) {
 			dst.Free()
 		}
 		cc.Free()
-		return nil, errors.New("player: 分配音频缓冲失败")
+		return nil, errors.New("player: cannot allocate audio buffer")
 	}
 	return &audioChain{
 		owner:  s,
@@ -260,7 +260,7 @@ func (a *audioChain) convert(src *astiav.Frame) ([]byte, error) {
 		}
 		a.swr = astiav.AllocSoftwareResampleContext()
 		if a.swr == nil {
-			return nil, errors.New("player: 分配音频重采样器失败")
+			return nil, errors.New("player: cannot allocate resampler")
 		}
 		a.inRate, a.inLayout, a.inFormat = rate, layout, format
 	}
@@ -269,7 +269,7 @@ func (a *audioChain) convert(src *astiav.Frame) ([]byte, error) {
 	a.dst.SetSampleFormat(astiav.SampleFormatS16)
 	a.dst.SetChannelLayout(astiav.ChannelLayoutStereo)
 	if err := a.swr.ConvertFrame(src, a.dst); err != nil {
-		return nil, fmt.Errorf("player: 重采样音频失败: %w", err)
+		return nil, fmt.Errorf("player: resample audio failed: %w", err)
 	}
 	n := a.dst.NbSamples()
 	if n <= 0 {
@@ -280,14 +280,14 @@ func (a *audioChain) convert(src *astiav.Frame) ([]byte, error) {
 	// shorter one. align=1 means packed, so there is no tail padding to reserve.
 	need, err := a.dst.SamplesBufferSize(1)
 	if err != nil {
-		return nil, fmt.Errorf("player: 计算 PCM 长度失败: %w", err)
+		return nil, fmt.Errorf("player: compute PCM size failed: %w", err)
 	}
 	if cap(a.frame) < need {
 		a.frame = make([]byte, need)
 	}
 	b := a.frame[:need]
 	if _, err := a.dst.SamplesCopyToBuffer(b, 1); err != nil {
-		return nil, fmt.Errorf("player: 读取 PCM 失败: %w", err)
+		return nil, fmt.Errorf("player: read PCM failed: %w", err)
 	}
 	a.advance(src, n)
 	return b, nil

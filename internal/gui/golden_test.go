@@ -20,7 +20,7 @@ import (
 // uses the same methods the controls call.
 func TestGoldenPath(t *testing.T) {
 	l := newLibraryApp(t)
-	clip, err := filepath.Abs(filepath.Join("..", "player", "testdata", "av.flv"))
+	clip, err := filepath.Abs(filepath.Join("..", "..", "pkg", "player", "testdata", "av.flv"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xukongzangpusa/cundi/internal/player"
+	"github.com/xukongzangpusa/cundi/pkg/player"
 )
 
 func TestDetect(t *testing.T) {

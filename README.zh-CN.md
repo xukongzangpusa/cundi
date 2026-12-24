@@ -286,7 +286,7 @@ Wayland（Ubuntu 22.04 及以后版本的默认会话）窗口本身没有图标
 | ----------------- | ------------------------------------------------- |
 | `cmd/cundi`       | 入口、配置解析、窗口外壳                                      |
 | `internal/gui`    | 状态与原生视图：画面墙、播放列表、菜单、对话框、独立窗口                      |
-| `internal/player` | FFmpeg 解封装/解码、音画时钟、流信息、录像包接收器                       |
+| `pkg/player` | FFmpeg 解封装/解码、音画时钟、流信息、录像包接收器                       |
 | `pkg/gbsip`  | GB28181 SIP INVITE / ACK / BYE 与 RTP 收流                     |
 | `pkg/pull`   | HTTP-FLV / WS-FLV / HLS / RTMP / RTSP / WHEP 拉流，重封装为 FLV |
 | `pkg/record` | fMP4 录像：每小时一个文件、FLAC 音频、参数变化切文件                  |

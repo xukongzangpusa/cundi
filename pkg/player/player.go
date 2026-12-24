@@ -29,8 +29,17 @@ import (
 	"github.com/xukongzangpusa/cundi/pkg/crash"
 )
 
-// ErrClosed is what a Stream answers once it has been closed.
-var ErrClosed = errors.New("player: 流已关闭")
+// Errors a Stream answers. Callers can map them to localized UI text.
+var (
+	// ErrClosed is what a Stream answers once it has been closed.
+	ErrClosed = errors.New("player: stream closed")
+	// ErrNoMedia marks a stream that carries neither a video nor an audio track.
+	ErrNoMedia = errors.New("player: no decodable video or audio stream")
+	// ErrNotSeekable marks a stream that cannot rewind to its beginning.
+	ErrNotSeekable = errors.New("player: stream cannot rewind")
+	// ErrNoAudio marks a request for audio output on a stream without an audio track.
+	ErrNoAudio = errors.New("player: stream has no audio track")
+)
 
 // Option customizes a Stream.
 type Option func(*Stream)
@@ -305,7 +314,7 @@ func Open(ctx context.Context, rawURL string, opts ...Option) (*Stream, error) {
 // ownership of the connection and Close closes src as well.
 func OpenSource(ctx context.Context, src io.ReadCloser, format string, opts ...Option) (*Stream, error) {
 	if src == nil {
-		return nil, errors.New("player: 自定义源不能为空")
+		return nil, errors.New("player: source must not be nil")
 	}
 	s, err := newStream(opts...)
 	if err != nil {
@@ -331,10 +340,10 @@ func newStream(opts ...Option) (*Stream, error) {
 		opt(s)
 	}
 	if s.timeout <= 0 {
-		return nil, fmt.Errorf("player: timeout 必须大于 0")
+		return nil, errors.New("player: timeout must be positive")
 	}
 	if s.maxHeight.Load() < 0 {
-		return nil, fmt.Errorf("player: max_height 不能是负数")
+		return nil, errors.New("player: max_height must not be negative")
 	}
 	return s, nil
 }
@@ -350,7 +359,7 @@ func (s *Stream) begin(ctx context.Context) (*Stream, error) {
 	if s.fc == nil {
 		s.releaseInterrupter()
 		s.closeSource()
-		return nil, errors.New("player: 分配格式上下文失败")
+		return nil, errors.New("player: cannot allocate format context")
 	}
 	s.fc.SetIOInterrupter(i)
 	go s.watch()
@@ -576,10 +585,10 @@ func (s *Stream) Rewind() error {
 	s.skipUntil, s.skipping = 0, false
 	s.skipDeadline = time.Time{}
 	if err := s.fc.SeekFrame(s.streamIndex, 0, astiav.NewSeekFlags(astiav.SeekFlagBackward)); err != nil {
-		return fmt.Errorf("player: 这个流不能回绕: %w", err)
+		return fmt.Errorf("%w: %v", ErrNotSeekable, err)
 	}
 	if err := s.fc.Flush(); err != nil {
-		return fmt.Errorf("player: 回绕冲刷失败: %w", err)
+		return fmt.Errorf("player: rewind flush failed: %w", err)
 	}
 	// go-astiav exposes no avcodec_flush_buffers, so a clean decoder is a fresh
 	// one: drop the old context and its pre-seek reference frames, then reopen.

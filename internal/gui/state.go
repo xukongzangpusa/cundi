@@ -21,7 +21,7 @@ import (
 	"github.com/xukongzangpusa/cundi/pkg/audio"
 	"github.com/xukongzangpusa/cundi/pkg/conf"
 	"github.com/xukongzangpusa/cundi/internal/data"
-	"github.com/xukongzangpusa/cundi/internal/player"
+	"github.com/xukongzangpusa/cundi/pkg/player"
 	"github.com/xukongzangpusa/cundi/pkg/pull"
 	"github.com/xukongzangpusa/cundi/pkg/record"
 )

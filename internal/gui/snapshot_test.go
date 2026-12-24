@@ -167,7 +167,7 @@ func TestCaptureSnapshotWhilePlaying(t *testing.T) {
 	}
 	l.playerPage.audioOn = false
 	// 导入视频源 starts the clip it brings.
-	clip, err := filepath.Abs(filepath.Join("..", "player", "testdata", "av.flv"))
+	clip, err := filepath.Abs(filepath.Join("..", "..", "pkg", "player", "testdata", "av.flv"))
 	if err != nil {
 		t.Fatal(err)
 	}
