@@ -7,10 +7,12 @@ package gui
 
 import (
 	"context"
+	"math"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/data"
@@ -151,6 +153,74 @@ func TestMenuBarHovers(t *testing.T) {
 	after := tt.Image().RGBAAt(30, 38)
 	if before == after {
 		t.Fatalf("menu bar pixel did not change on hover: %v", after)
+	}
+}
+
+// TestMenuBarLabelsSwitchLanguage renders the bar and switches the language
+// through the real menu action: the six top-level labels are built once, so
+// they must follow the menu revision rather than keeping the first string.
+func TestMenuBarLabelsSwitchLanguage(t *testing.T) {
+	l := newLibraryApp(t)
+	prev := currentLang()
+	t.Cleanup(func() { curLang.Store(prev) })
+
+	applyLang("zh")
+	tt := ui.NewTester(l.View, 1280, 800)
+	defer tt.Close()
+	tt.Frame()
+
+	zh := []string{"媒体(M)", "播放(P)", "视图(V)", "外观", "语言", "帮助(H)"}
+	en := []string{"Media (M)", "Play (P)", "View (V)", "Appearance", "Language", "Help (H)"}
+	for _, s := range zh {
+		if !tt.HasExactText(s) {
+			t.Fatalf("Chinese menu bar missing %q\ntexts: %v", s, tt.Texts())
+		}
+	}
+
+	l.setLangMode("en")
+	tt.Frame()
+	for i := range zh {
+		if !tt.HasExactText(en[i]) {
+			t.Errorf("English menu bar missing %q after switching to English\ntexts: %v", en[i], tt.Texts())
+		}
+		if tt.HasExactText(zh[i]) {
+			t.Errorf("Chinese label %q still shown after switching to English", zh[i])
+		}
+	}
+
+	l.setLangMode("zh")
+	tt.Frame()
+	for _, s := range zh {
+		if !tt.HasExactText(s) {
+			t.Errorf("Chinese label %q did not come back\ntexts: %v", s, tt.Texts())
+		}
+	}
+}
+
+// TestFlyoutAnchorConvertsZoom checks that a flyout anchored on a button's
+// Bounds is placed against the button's position in window DIPs, not the
+// content DIPs SetZoom lays out: at 125% scale a 49-DIP content bottom is 61.25
+// window DIPs, and passing 49 made the popup cover the menu button.
+func TestFlyoutAnchorConvertsZoom(t *testing.T) {
+	b := ui.Rect{X: 10, Y: 27, W: 62, H: 22}
+	for _, tc := range []struct {
+		zoom         float32
+		want         mygo.Rectangle
+		wantMinBotPx float32
+	}{
+		{zoom: 1, want: mygo.Rectangle{X: 10, Y: 27, Width: 62, Height: 22}, wantMinBotPx: 49},
+		{zoom: 1.15, want: mygo.Rectangle{X: 12, Y: 31, Width: 71, Height: 25}, wantMinBotPx: 56.35},
+		{zoom: 1.25, want: mygo.Rectangle{X: 13, Y: 34, Width: 77, Height: 27}, wantMinBotPx: 61.25},
+		{zoom: 0, want: mygo.Rectangle{X: 10, Y: 27, Width: 62, Height: 22}, wantMinBotPx: 49},
+	} {
+		got := flyoutAnchor(b, tc.zoom)
+		if got != tc.want {
+			t.Errorf("flyoutAnchor(%+v, %.2f) = %+v, want %+v", b, tc.zoom, got, tc.want)
+		}
+		bottom := float32(got.Y + got.Height)
+		if diff := bottom - tc.wantMinBotPx; math.Abs(float64(diff)) > 1 {
+			t.Errorf("flyoutAnchor(%+v, %.2f) bottom = %.1f window DIPs, want within 1 of %.2f", b, tc.zoom, bottom, tc.wantMinBotPx)
+		}
 	}
 }
 

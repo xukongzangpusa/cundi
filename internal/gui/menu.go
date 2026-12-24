@@ -6,6 +6,8 @@
 package gui
 
 import (
+	"math"
+
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -68,26 +70,31 @@ func menuSep() menuEntry { return menuEntry{separator: true} }
 // state: the ticks, labels and layout list are read when the drop-down builds.
 func (a *App) refreshMenu() { a.touchMenu() }
 
+// menuBarLabelIDs are the msgids of the six top-level menus, in bar order.
+var menuBarLabelIDs = [6]string{
+	"menu.media", "menu.play", "menu.view", "menu.appearance", "menu.language", "menu.help",
+}
+
 // menuBar is the six menus the prototype shows.
 func (a *App) menuBar() []menuGroup {
 	return []menuGroup{
-		{T("menu.media"), a.mediaEntries()},
-		{T("menu.play"), a.playEntries()},
-		{T("menu.view"), a.viewEntries()},
-		{T("menu.appearance"), a.styleEntries()},
-		{T("menu.language"), a.langEntries()},
-		{T("menu.help"), a.helpEntries()},
+		{T(menuBarLabelIDs[0]), a.mediaEntries()},
+		{T(menuBarLabelIDs[1]), a.playEntries()},
+		{T(menuBarLabelIDs[2]), a.viewEntries()},
+		{T(menuBarLabelIDs[3]), a.styleEntries()},
+		{T(menuBarLabelIDs[4]), a.langEntries()},
+		{T(menuBarLabelIDs[5]), a.helpEntries()},
 	}
 }
 
 // ---- drawn menu bar ----
 
 // menuBarView draws the 26px menu row and one drop-down anchored on the open
-// menu. The six buttons are made once; their active face and the drop-down
-// contents follow signals, so opening a menu never replaces its anchor.
+// menu. The six buttons are made once; their labels, active face and the
+// drop-down contents follow signals, so switching the language or opening a
+// menu relabels them in place without replacing an anchor.
 func (a *App) menuBarView() {
 	c := ui.Current()
-	groups := a.menuBar()
 	// Every appearance opens the same way: the brand on its own strip with the
 	// window buttons, the menus underneath on the canvas, then the wall. The
 	// strips separate by tone alone — no rule between them; only the title strip
@@ -106,8 +113,8 @@ func (a *App) menuBarView() {
 				ui.Spacer().DragWindow()
 			})
 		ui.Row().Style(s.Height(24), s.Width(s.Fill), s.Padding(0, bar.Right+8, 0, bar.Left+10), s.Gap(2), s.Align(s.Center)).Children(func() {
-			for i, g := range groups {
-				i, g := i, g
+			for i, id := range menuBarLabelIDs {
+				i, id := i, id
 				active := func() bool { return a.menuOpen.Get() == i && a.menuFlyoutActive() }
 				btn := ui.ButtonBase().Style(
 					s.Height(22), s.Padding(0, 10), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer),
@@ -129,7 +136,7 @@ func (a *App) menuBarView() {
 						a.openMenuFlyout(i, btn)
 					}
 				}).Children(func() {
-					ui.Text(g.label).Style(s.FontSize(12), s.Hover(s.TextColor(s.Palette.Text)),
+					ui.Text(live(a.rev.menu, func() string { return T(id) })).Style(s.FontSize(12), s.Hover(s.TextColor(s.Palette.Text)),
 						s.Dynamic(func() s.Attr {
 							if active() {
 								return s.TextColor(s.Palette.Text)
@@ -152,6 +159,24 @@ func (a *App) menuFlyoutActive() bool {
 	return a.menuFlyout != nil && !a.menuFlyout.IsDestroyed()
 }
 
+// flyoutAnchor converts an element's Bounds into the window DIPs a flyout's
+// Anchor is placed in. Bounds reports content DIPs under SetZoom (z of them to
+// a window DIP), whereas PlaceFlyout places the popup window against the
+// parent's unzoomed client area. Passing Bounds straight through drops the
+// flyout too high whenever interface scale is above 100%, covering the bottom
+// of the very menu button it belongs to. Each edge is rounded after scaling so
+// the far edge stays exact and never rounds the flyout back over the anchor.
+func flyoutAnchor(b ui.Rect, zoom float32) mygo.Rectangle {
+	if zoom <= 0 {
+		zoom = 1
+	}
+	x := int(math.Round(float64(b.X * zoom)))
+	y := int(math.Round(float64(b.Y * zoom)))
+	right := int(math.Round(float64((b.X + b.W) * zoom)))
+	bottom := int(math.Round(float64((b.Y + b.H) * zoom)))
+	return mygo.Rectangle{X: x, Y: y, Width: right - x, Height: bottom - y}
+}
+
 // openMenuFlyout creates the drop-down flyout for the menu at index i, anchored
 // on the menu button. The flyout is a window of its own, so it extends beyond
 // the main window's edges and the work area decides where it goes, as a menu
@@ -161,10 +186,9 @@ func (a *App) openMenuFlyout(i int, anchor ui.Element) {
 	if a.win == nil {
 		return
 	}
-	b := anchor.Bounds()
 	a.menuFlyout = mygo.NewFlyout(mygo.FlyoutOptions{
 		Parent:     a.win,
-		Anchor:     mygo.Rectangle{X: int(b.X), Y: int(b.Y), Width: int(b.W), Height: int(b.H)},
+		Anchor:     flyoutAnchor(anchor.Bounds(), a.zoomFactor()),
 		Placement:  mygo.PlacementBottomStart,
 		Gap:        2,
 		FitContent: true,
@@ -216,10 +240,9 @@ func (a *App) openSubMenuFlyout(parentItem ui.Element, children []menuEntry) {
 	if a.subMenuFlyout != nil && !a.subMenuFlyout.IsDestroyed() {
 		a.subMenuFlyout.Close()
 	}
-	b := parentItem.Bounds()
 	a.subMenuFlyout = mygo.NewFlyout(mygo.FlyoutOptions{
 		Parent:     a.menuFlyout,
-		Anchor:     mygo.Rectangle{X: int(b.X), Y: int(b.Y), Width: int(b.W), Height: int(b.H)},
+		Anchor:     flyoutAnchor(parentItem.Bounds(), a.zoomFactor()),
 		Placement:  mygo.PlacementRightStart,
 		Gap:        2,
 		FitContent: true,
@@ -412,38 +435,38 @@ func (a *App) menuItems(items []menuEntry, manageSub bool) {
 					attrs = append(attrs, s.Cursor(s.CursorPointer))
 				}
 				item := ui.ButtonBase().Style(attrs...).Disabled(it.disabled)
-			item = item.OnHover(func(in bool) {
-				// Pointing at a parent row opens its list; pointing at any other
-				// row closes it. The list is a flyout of its own, owned by the
-				// drop-down, which closes it as it closes.
-				if !in || !manageSub || it.disabled {
-					return
-				}
-				if parent && (a.subMenuFor.Peek() != it.label || !a.subMenuOpen.Peek()) {
-					a.subMenuFor.Set(it.label)
-					a.subMenuOpen.Set(true)
-					a.openSubMenuFlyout(item, it.children)
-				} else if !parent && a.subMenuFor.Peek() != "" {
-					a.subMenuFor.Set("")
-					a.subMenuOpen.Set(false)
-					a.closeSubMenuFlyout()
-				}
-			})
+				item = item.OnHover(func(in bool) {
+					// Pointing at a parent row opens its list; pointing at any other
+					// row closes it. The list is a flyout of its own, owned by the
+					// drop-down, which closes it as it closes.
+					if !in || !manageSub || it.disabled {
+						return
+					}
+					if parent && (a.subMenuFor.Peek() != it.label || !a.subMenuOpen.Peek()) {
+						a.subMenuFor.Set(it.label)
+						a.subMenuOpen.Set(true)
+						a.openSubMenuFlyout(item, it.children)
+					} else if !parent && a.subMenuFor.Peek() != "" {
+						a.subMenuFor.Set("")
+						a.subMenuOpen.Set(false)
+						a.closeSubMenuFlyout()
+					}
+				})
 				if !it.disabled {
 					if parent {
 						item = item.OnClick(func() {
 							a.subMenuFor.Set(it.label)
 							a.subMenuOpen.Set(true)
 						})
-				} else {
-					fn := it.onClick
-					item = item.OnClick(func() {
-						a.closeMenuFlyout()
-						if fn != nil {
-							fn()
-						}
-					})
-				}
+					} else {
+						fn := it.onClick
+						item = item.OnClick(func() {
+							a.closeMenuFlyout()
+							if fn != nil {
+								fn()
+							}
+						})
+					}
 				}
 				item.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -466,8 +489,8 @@ func (a *App) menuItems(items []menuEntry, manageSub bool) {
 							ui.Text("▸").Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 						}
 					})
-			})
+				})
+			}
 		}
-	}
 	})
 }
