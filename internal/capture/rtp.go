@@ -85,6 +85,7 @@ func extractFrames(records []record, info *Info, probs *[]Problem) []rtpPacket {
 		}
 	}
 
+	frags := &ipFragments{}
 	for i, rec := range records {
 		if rec.rawRTP {
 			if pk, ok := parseRTP(rec.frame); ok {
@@ -101,7 +102,14 @@ func extractFrames(records []record, info *Info, probs *[]Problem) []rtpPacket {
 			}
 			continue
 		}
-		p, ok := decodeIP(l3)
+		// Join IPv4 fragments before decoding transport: a fragmented RTP
+		// datagram only has its UDP header in the first fragment, and its
+		// payload is split across all of them.
+		full, order, wall, hasWall := frags.feed(l3, i, rec.wall, rec.hasWall)
+		if full == nil {
+			continue
+		}
+		p, ok := decodeIP(full)
 		if !ok {
 			continue
 		}
@@ -113,17 +121,17 @@ func extractFrames(records []record, info *Info, probs *[]Problem) []rtpPacket {
 				continue
 			}
 			if pk, ok := parseRTP(payload); ok {
-				pk.order = i
-				pk.wall, pk.hasWall = rec.wall, rec.hasWall
+				pk.order = order
+				pk.wall, pk.hasWall = wall, hasWall
 				pk.srcPort, pk.dstPort = sport, dport
 				frames = append(frames, pk)
 				continue
 			}
 			if isSIP(payload) {
 				timeMS := int64(0)
-				hasTime := hasBase && rec.hasWall
+				hasTime := hasBase && hasWall
 				if hasTime {
-					timeMS = (rec.wall - baseWall) / 1000
+					timeMS = (wall - baseWall) / 1000
 				}
 				if ev := parseSIP(payload, timeMS, net.IP(p.src).String(), net.IP(p.dst).String(), sport, dport); ev != nil {
 					ev.Index = len(info.SIPEvents)
@@ -140,22 +148,22 @@ func extractFrames(records []record, info *Info, probs *[]Problem) []rtpPacket {
 			key := flowKey(p, sport, dport)
 			flow := flows[key]
 			if flow == nil {
-				flow = &tcpFlow{first: i}
+				flow = &tcpFlow{first: order}
 				flows[key] = flow
 				flowKeys = append(flowKeys, key)
 			}
-			flow.segs = append(flow.segs, tcpSeg{seq: seq, data: payload})
+			flow.segs = append(flow.segs, tcpSeg{seq: seq, data: payload, wall: wall, hasWall: hasWall})
 		}
 	}
 
 	tcpGaps := 0
 	for _, key := range flowKeys {
-		blob, gaps, _ := reassembleTCP(flows[key])
+		blob, gaps, _, marks := reassembleTCP(flows[key])
 		tcpGaps += gaps
 		if blob == nil {
 			continue
 		}
-		frames = append(frames, framesFromTCP(blob, flows[key].first, probs)...)
+		frames = append(frames, framesFromTCP(blob, flows[key].first, marks, probs)...)
 	}
 	if tcpGaps > 0 {
 		*probs = append(*probs, Problem{Level: LevelWarn, Code: CodeTCPGap, Args: []any{tcpGaps}})
@@ -189,22 +197,22 @@ type playFrame struct {
 	hasWall bool
 }
 
-// buildStream groups the RTP packets by SSRC, keeps the PS ones, trims each to
-// its first pack header, and reports the findings that explain a defective
-// picture.
-func buildStream(frames []rtpPacket, info *Info, probs *[]Problem) ([]playFrame, bool) {
-	type group struct {
-		ssrc   uint32
-		frames []rtpPacket
-	}
-	var groups []group
+// ssrcGroup is one RTP stream (one SSRC) in capture order, with adjacent
+// retransmissions already removed.
+type ssrcGroup struct {
+	ssrc   uint32
+	frames []rtpPacket
+}
+
+// groupBySSRC splits RTP packets into SSRC streams in first-seen order, dropping
+// adjacent duplicate sequence numbers (retransmissions) that would repeat media
+// bytes and break the boundaries the demuxer follows.
+func groupBySSRC(frames []rtpPacket) []ssrcGroup {
+	var groups []ssrcGroup
 	index := make(map[uint32]int)
 	lastSeq := make(map[uint32]uint16)
 	seen := make(map[uint32]bool)
 	for _, f := range frames {
-		// A retransmitted packet carries the same sequence number as the one
-		// before it; appending it would duplicate PS bytes and break the pack
-		// boundaries the demuxer follows.
 		if seen[f.ssrc] && f.seq == lastSeq[f.ssrc] {
 			continue
 		}
@@ -215,8 +223,18 @@ func buildStream(frames []rtpPacket, info *Info, probs *[]Problem) ([]playFrame,
 			continue
 		}
 		index[f.ssrc] = len(groups)
-		groups = append(groups, group{ssrc: f.ssrc, frames: []rtpPacket{f}})
+		groups = append(groups, ssrcGroup{ssrc: f.ssrc, frames: []rtpPacket{f}})
 	}
+	return groups
+}
+
+// buildStream groups the RTP packets by SSRC, keeps the PS ones, trims each to
+// its first pack header, and reports the findings that explain a defective
+// picture. When no stream carries MPEG-PS, it falls back to RTP-packetized
+// H.264/H.265 video (RFC 6184 / RFC 7798), returning the FFmpeg demuxer name
+// for the Annex-B stream it yields.
+func buildStream(frames []rtpPacket, info *Info, probs *[]Problem) ([]playFrame, string, bool) {
+	groups := groupBySSRC(frames)
 
 	var playGroups []int
 	for gi := range groups {
@@ -237,12 +255,16 @@ func buildStream(frames []rtpPacket, info *Info, probs *[]Problem) ([]playFrame,
 	}
 
 	if len(playGroups) == 0 {
+		out, format, ok := buildRTPVideoStream(groups, info, probs)
+		if ok {
+			return out, format, true
+		}
 		first := groups[0]
 		*probs = append(*probs, Problem{
 			Level: LevelError, Code: CodeNotPS,
 			Args: []any{first.ssrc, first.frames[0].pt},
 		})
-		return nil, false
+		return nil, "", false
 	}
 	if len(playGroups) > 1 {
 		*probs = append(*probs, Problem{
@@ -272,7 +294,7 @@ func buildStream(frames []rtpPacket, info *Info, probs *[]Problem) ([]playFrame,
 		out = append(out, pf...)
 	}
 	if len(out) == 0 {
-		return nil, false
+		return nil, "", false
 	}
 
 	info.Duration = durationFrom(out)
@@ -292,7 +314,7 @@ func buildStream(frames []rtpPacket, info *Info, probs *[]Problem) ([]playFrame,
 	// surfaces beside the summary above.
 	info.Analysis = analyzeStream(primaryRaw, primaryPF, video, audio)
 	info.Analysis.findings(probs)
-	return out, true
+	return out, "mpeg", true
 }
 
 // classifyPayload decides whether an SSRC carries MPEG-PS: its payloads contain

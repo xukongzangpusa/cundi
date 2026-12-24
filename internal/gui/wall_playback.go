@@ -448,24 +448,30 @@ func (a *App) releasePlayerCell(cell *playerCell) {
 	if vp == nil && s == nil && sink == nil {
 		return
 	}
-	go func() {
-		defer crash.Recover("gui.stopCell")
-		// The video player owns closing the stream: it waits for the frame being
-		// decoded, then closes it. Interrupting the read first ends that frame, so
-		// stopping a cell does not wait out the read timeout, and Close never frees
-		// FFmpeg's contexts while the decoder is still inside them.
-		if vp != nil {
-			if s != nil {
-				s.Interrupt()
-			}
-			vp.Close()
-		} else if s != nil {
+	// VideoPlayer.Close touches MyGo's main-thread timer map (cancelTick ->
+	// windowHost.after's delete); calling it off-thread races with the UI's own
+	// timer callbacks and ends the process with "concurrent map writes", a fatal
+	// error recover() cannot catch. So the player is closed here on the main
+	// thread, after interrupting the blocking read so the decoder leaves FFmpeg
+	// before Close waits for it. Close owns the stream when a player exists.
+	// Only the audio device and an orphan stream are released off-thread.
+	if vp != nil {
+		if s != nil {
+			s.Interrupt()
+		}
+		vp.Close()
+	} else if s != nil {
+		go func() {
+			defer crash.Recover("gui.stopCell")
 			_ = s.Close()
-		}
-		if sink != nil {
+		}()
+	}
+	if sink != nil {
+		go func() {
+			defer crash.Recover("gui.stopSink")
 			_ = sink.Close()
-		}
-	}()
+		}()
+	}
 }
 
 // stopPlayerCell releases the cell's stream and device. A pull that is still
@@ -920,19 +926,26 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 				vp.Pause()
 			}
 			// Retire the old chain only now that the new one shows a picture.
-			if oldVP != nil || oldS != nil || oldSink != nil {
+			// VideoPlayer.Close must run on the main thread (see
+			// releasePlayerCell): a seek that closes the old decoder off-thread
+			// races with MyGo's timer map and kills the whole app. Interrupt the
+			// blocking read first, then close the player here; only the audio
+			// device and an orphan stream need a goroutine of their own.
+			if oldVP != nil {
+				if oldS != nil {
+					oldS.Interrupt()
+				}
+				oldVP.Close()
+			} else if oldS != nil {
 				go func() {
-					if oldVP != nil {
-						if oldS != nil {
-							oldS.Interrupt()
-						}
-						oldVP.Close()
-					} else if oldS != nil {
-						_ = oldS.Close()
-					}
-					if oldSink != nil {
-						_ = oldSink.Close()
-					}
+					defer crash.Recover("gui.closeOldStream")
+					_ = oldS.Close()
+				}()
+			}
+			if oldSink != nil {
+				go func() {
+					defer crash.Recover("gui.closeOldSink")
+					_ = oldSink.Close()
 				}()
 			}
 			a.syncPlayerCellAudio(cell)

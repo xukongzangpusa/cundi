@@ -7,13 +7,25 @@ package capture
 
 import (
 	"encoding/binary"
+	"sort"
 	"strconv"
 )
 
 // tcpSeg is one TCP segment's payload, in capture order.
 type tcpSeg struct {
-	seq  uint32
-	data []byte
+	seq     uint32
+	data    []byte
+	wall    int64
+	hasWall bool
+}
+
+// wallMark ties a byte offset in a reassembled TCP stream to the capture wall
+// time of the segment that carried it, so RTP frames recovered from TCP get
+// the same wall clock as UDP frames.
+type wallMark struct {
+	off     int
+	wall    int64
+	hasWall bool
 }
 
 // tcpFlow gathers the segments of one direction of a connection. first is the
@@ -27,9 +39,9 @@ type tcpFlow struct {
 // reassembleTCP joins a flow's segments in sequence order. A gap is accepted by
 // appending what arrived next; a retransmission of bytes already joined is
 // dropped. gaps and dups feed the report.
-func reassembleTCP(flow *tcpFlow) (blob []byte, gaps, dups int) {
+func reassembleTCP(flow *tcpFlow) (blob []byte, gaps, dups int, marks []wallMark) {
 	if len(flow.segs) == 0 {
-		return nil, 0, 0
+		return nil, 0, 0, nil
 	}
 	total := 0
 	for _, s := range flow.segs {
@@ -46,10 +58,13 @@ func reassembleTCP(flow *tcpFlow) (blob []byte, gaps, dups int) {
 		if rel != 0 {
 			gaps++
 		}
+		if s.hasWall {
+			marks = append(marks, wallMark{off: len(blob), wall: s.wall, hasWall: true})
+		}
 		blob = append(blob, s.data...)
 		next = s.seq + uint32(len(s.data))
 	}
-	return blob, gaps, dups
+	return blob, gaps, dups, marks
 }
 
 // tcpFrameOK reports whether a 2-byte length prefix at o frames a complete RTP
@@ -70,7 +85,8 @@ func tcpFrameOK(b []byte, o int) bool {
 // resyncs the same way whenever a length field runs into a dead end; a capture
 // that starts mid-frame therefore still yields every frame after the first
 // boundary.
-func framesFromTCP(blob []byte, firstOrder int, probs *[]Problem) []rtpPacket {
+func framesFromTCP(blob []byte, firstOrder int, marks []wallMark, probs *[]Problem) []rtpPacket {
+	sort.SliceStable(marks, func(i, j int) bool { return marks[i].off < marks[j].off })
 	const scanLimit = 1 << 16
 	start := -1
 	limit := len(blob)
@@ -121,6 +137,7 @@ func framesFromTCP(blob []byte, firstOrder int, probs *[]Problem) []rtpPacket {
 		}
 		if pk, ok := parseRTP(blob[off+2 : off+2+length]); ok {
 			pk.order = firstOrder + len(frames)
+			pk.wall, pk.hasWall = wallAt(marks, off)
 			frames = append(frames, pk)
 		}
 		off += 2 + length
@@ -134,6 +151,18 @@ func framesFromTCP(blob []byte, firstOrder int, probs *[]Problem) []rtpPacket {
 		return nil
 	}
 	return frames
+}
+
+// wallAt returns the capture wall time of the TCP segment holding byte off.
+func wallAt(marks []wallMark, off int) (int64, bool) {
+	if len(marks) == 0 {
+		return 0, false
+	}
+	i := sort.Search(len(marks), func(i int) bool { return marks[i].off > off }) - 1
+	if i < 0 {
+		return 0, false
+	}
+	return marks[i].wall, marks[i].hasWall
 }
 
 // udpPayload reads UDP's ports and payload. A datagram whose length field is

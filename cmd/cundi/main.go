@@ -174,12 +174,20 @@ func relaunchWithStderr(f *os.File) {
 	}
 	cmd := exec.Command(exe, os.Args[1:]...)
 	cmd.Stdout = f
-	cmd.Stderr = f
+	// Go runtime fatal errors (concurrent map writes, SIGSEGV, etc.) are
+	// written straight to fd 2, bypassing slog and recover(). Point the
+	// child's stderr at crash.log so those dying words land in the crash
+	// file; routine slog output still goes to the daily log via stdout.
+	if cf := crash.CrashLog(); cf != nil {
+		cmd.Stderr = cf
+	} else {
+		cmd.Stderr = f
+	}
 	cmd.Env = append(os.Environ(),
 		"CUNDI_CHILD=1",
 		// Crash tracebacks: the runtime ends a fatal fault in a real crash
 		// signal, the exit code says which fault it was, and the report on
-		// stderr — now the log file — carries the whole stack.
+		// stderr — now crash.log — carries the whole stack.
 		"GOTRACEBACK=crash")
 	if err := cmd.Start(); err != nil {
 		return // relaunching is best effort; run this copy instead

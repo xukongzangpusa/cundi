@@ -8,7 +8,9 @@
 // it. The daily log under <exe dir>/logs takes the slog output, goroutine
 // panics become log entries instead of a silent exit, and on Windows a
 // native exception writes a minidump beside the log before the process goes
-// down.
+// down. Crash-level evidence — Go runtime fatal errors, recovered panics and
+// native exceptions — also goes to a dedicated crash.log in the same folder,
+// so an operator looking for why the window disappeared has one file to read.
 package crash
 
 import (
@@ -22,9 +24,53 @@ import (
 )
 
 var (
-	mu     sync.Mutex
-	logger *slog.Logger
+	mu       sync.Mutex
+	logger   *slog.Logger
+	crashLog *os.File
 )
+
+// CrashLog returns the dedicated crash.log file opened by Setup, or nil if
+// Setup failed. main redirects the child's stderr here so Go's runtime fatal
+// errors (which bypass slog) land in the same file as recovered panics.
+func CrashLog() *os.File {
+	mu.Lock()
+	defer mu.Unlock()
+	return crashLog
+}
+
+// Close releases crash.log and clears the native dump handles. Production
+// never calls it — the file lives for the whole process — but tests do so
+// Windows lets TempDir remove the file.
+func Close() {
+	mu.Lock()
+	f := crashLog
+	crashLog = nil
+	mu.Unlock()
+	if f != nil {
+		_ = f.Close()
+	}
+	clearDumpHandles()
+}
+
+// writeCrash appends one crash-level record to crash.log. It is used for
+// recovered panics and native exceptions; Go runtime fatal errors reach the
+// same file through the child's stderr redirection. A write failure cannot be
+// reported — the process is already on its way down — so it is ignored.
+func writeCrash(record string) {
+	mu.Lock()
+	f := crashLog
+	mu.Unlock()
+	if f != nil {
+		_, _ = f.WriteString(record)
+	}
+}
+
+// panicRecord formats a recovered panic for crash.log, with the goroutine
+// stack that tells which cell or decoder was involved.
+func panicRecord(scope string, r any, stack []byte) string {
+	return fmt.Sprintf("%s panic scope=%s: %v\n%s\n",
+		time.Now().Format("2006-01-02 15:04:05"), scope, r, stack)
+}
 
 // log returns the app's logger when one was injected, else slog.Default(), so
 // a Recover before main's logger exists still lands somewhere.
@@ -45,10 +91,12 @@ func SetLogger(l *slog.Logger) {
 	logger = l
 }
 
-// Setup opens <dir>/logs/cundi-YYYYMMDD.log, notes the run, and installs the
-// native-crash dump handler. The returned file is the caller's log sink. A
-// failure to make the directory is no reason to stop the player: (nil, err)
-// means the run continues on the console alone.
+// Setup opens <dir>/logs/cundi-YYYYMMDD.log and <dir>/logs/crash.log, notes
+// the run in both, and installs the native-crash dump handler. The returned
+// file is the caller's daily log sink. A failure to make the directory is no
+// reason to stop the player: (nil, err) means the run continues on the console
+// alone. crash.log is append-only across runs so the last fatal event survives
+// even when a new run starts clean.
 func Setup(dir string) (*os.File, error) {
 	dir = filepath.Join(dir, "logs")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -59,8 +107,17 @@ func Setup(dir string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	fmt.Fprintf(f, "==== run start %s pid=%d ====\n",
+	header := fmt.Sprintf("==== run start %s pid=%d ====\n",
 		time.Now().Format("2006-01-02 15:04:05"), os.Getpid())
+	fmt.Fprint(f, header)
+	cf, err := os.OpenFile(filepath.Join(dir, "crash.log"),
+		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err == nil {
+		mu.Lock()
+		crashLog = cf
+		mu.Unlock()
+		fmt.Fprint(cf, header)
+	}
 	installDump(f, dir)
 	return f, nil
 }
@@ -76,16 +133,20 @@ func Recover(scope string) {
 	if r == nil {
 		return
 	}
+	stack := debug.Stack()
+	writeCrash(panicRecord(scope, r, stack))
 	log().Error("panic", "scope", scope, "panic", fmt.Sprint(r),
-		"stack", string(debug.Stack()))
+		"stack", string(stack))
 }
 
 // Note records a recovered panic without ending the caller: for the decode
 // entry the renderer calls, where a panic has to become an error the wall can
 // show rather than the process going down with it.
 func Note(scope string, r any) {
+	stack := debug.Stack()
+	writeCrash(panicRecord(scope, r, stack))
 	log().Error("panic", "scope", scope, "panic", fmt.Sprint(r),
-		"stack", string(debug.Stack()))
+		"stack", string(stack))
 }
 
 // RecoverExit records the panic like Recover and then stops the process with
@@ -95,7 +156,9 @@ func RecoverExit(scope string) {
 	if r == nil {
 		return
 	}
+	stack := debug.Stack()
+	writeCrash(panicRecord(scope, r, stack))
 	log().Error("panic", "scope", scope, "panic", fmt.Sprint(r),
-		"stack", string(debug.Stack()))
+		"stack", string(stack))
 	os.Exit(2)
 }

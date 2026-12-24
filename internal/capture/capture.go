@@ -74,6 +74,7 @@ const (
 	CodeTCPGap          = "capture.tcpGap"
 	CodeTCPResync       = "capture.tcpResync"
 	CodeNoVideo         = "capture.noVideo"
+	CodeRTPVideoDamaged = "capture.rtpVideoDamaged"
 
 	// Deeper stream-analysis findings (RTP / PS / elementary-stream layers).
 	CodeNoKeyframe    = "capture.noKeyframe"
@@ -237,14 +238,17 @@ type frame struct {
 	ts      uint32
 	payload []byte
 	skip    int
+	wall    int64
+	hasWall bool
 }
 
 // Stream is the byte stream handed to player.OpenSource. Read yields the
 // concatenated RTP payloads of the capture in order, which is the MPEG-PS
 // stream the sender produced.
 type Stream struct {
-	format string
-	info   *Info
+	format  string
+	useWall bool // bare H.264/H.265 clock from capture timestamps, not RTP ts
+	info    *Info
 	// start is the media time of the first frame this stream will read: zero
 	// when it begins at the recording's first pack header, and the key frame's
 	// own time after OpenFrom moved the start.
@@ -375,9 +379,9 @@ func open(path string) (*Stream, *Info, error) {
 		return nil, info, &Error{Info: info, Why: "抓包里没有 RTP 媒体流，无法播放"}
 	}
 
-	playFrames, ok := buildStream(frames, info, &info.Problems)
+	playFrames, format, ok := buildStream(frames, info, &info.Problems)
 	if !ok {
-		return nil, info, &Error{Info: info, Why: "抓包里的 RTP 载荷不是可播放的 GB28181 PS 流"}
+		return nil, info, &Error{Info: info, Why: "抓包里的 RTP 载荷不是可播放的 PS 或 H.264/H.265 流"}
 	}
 	info.Playable = true
 	correlateSDP(info, &info.Problems)
@@ -385,7 +389,7 @@ func open(path string) (*Stream, *Info, error) {
 	sort.SliceStable(playFrames, func(i, j int) bool { return playFrames[i].order < playFrames[j].order })
 	out := make([]frame, 0, len(playFrames))
 	for _, f := range playFrames {
-		out = append(out, frame{ssrc: f.ssrc, seq: f.seq, ts: f.ts, payload: f.payload, skip: f.skip})
+		out = append(out, frame{ssrc: f.ssrc, seq: f.seq, ts: f.ts, payload: f.payload, skip: f.skip, wall: f.wall, hasWall: f.hasWall})
 	}
 	if info.TrimBytes > 0 && info.Kind != KindRTPDump {
 		info.Problems = append(info.Problems, Problem{
@@ -393,7 +397,12 @@ func open(path string) (*Stream, *Info, error) {
 		})
 	}
 
-	return &Stream{format: "mpeg", info: info, frames: out}, info, nil
+	return &Stream{
+		format:  format,
+		useWall: format == "hevc" || format == "h264",
+		info:    info,
+		frames:  out,
+	}, info, nil
 }
 
 // humanSize renders a byte count the way the event lines read it.

@@ -40,8 +40,9 @@ var (
 	procFileType   = kernel32.NewProc("GetFileType")
 	procMiniDump   = dbghelp.NewProc("MiniDumpWriteDump")
 
-	logHandle syscall.Handle
-	dumpDir   string
+	logHandle   syscall.Handle
+	crashHandle syscall.Handle
+	dumpDir     string
 )
 
 // StderrLive reports whether the runtime's dying words have somewhere to go.
@@ -67,8 +68,18 @@ func StderrLive() bool {
 // process that simply disappeared.
 func installDump(f *os.File, dir string) {
 	logHandle = syscall.Handle(f.Fd())
+	if cf := CrashLog(); cf != nil {
+		crashHandle = syscall.Handle(cf.Fd())
+	}
 	dumpDir = dir
 	procSetFilter.Call(syscall.NewCallback(onUnhandled))
+}
+
+// clearDumpHandles drops the log handles on Close so a stale handle is never
+// written after the files were released.
+func clearDumpHandles() {
+	logHandle = 0
+	crashHandle = 0
 }
 
 // onUnhandled writes the minidump and one log line, then lets the default
@@ -95,10 +106,15 @@ func onUnhandled(ep *exceptionPointers) uintptr {
 			dump = path
 		}
 	}
-	if logHandle != 0 {
+	if logHandle != 0 || crashHandle != 0 {
 		line := fmt.Sprintf("%s native exception code=%#x address=%#x thread=%d dump=%s\r\n",
 			time.Now().Format("2006-01-02 15:04:05"), codeOf(ep), addrOf(ep), tid, dump)
-		_, _ = syscall.Write(logHandle, []byte(line))
+		if logHandle != 0 {
+			_, _ = syscall.Write(logHandle, []byte(line))
+		}
+		if crashHandle != 0 {
+			_, _ = syscall.Write(crashHandle, []byte(line))
+		}
 	}
 	return 1 // EXCEPTION_EXECUTE_HANDLER: run the default handling
 }

@@ -1,5 +1,5 @@
 // 南无飒哆喃 三藐三菩陀 俱胝喃 怛侄他 唵 折隶主隶 准提 娑哈。唵 部林。
-// na mo sa duo na, san miao san pu tuo, ju zhi na, da zha tuo, ong, zhe li zhu li, zhun ti, suo ha. ong, bu len.
+// na mo sa duo na, san miao san pu tuo, ju zhi na, da zha tuo, ong, bu len.
 // author: xukongzangpusa
 // email: 459685578@qq.com
 
@@ -11,9 +11,7 @@ import (
 )
 
 // seekRewindFrames bounds how far back the start may be pulled to reach a pack
-// header. GB28181 sends one pack per access unit, so the key frame's own payload
-// almost always begins with one; the bound only stops a stitched stream from
-// turning a jump into a full rewind.
+// header or the parameter sets that precede a key frame.
 const seekRewindFrames = 32
 
 // startCode is the 3-byte start prefix of every PS and NAL header.
@@ -56,6 +54,41 @@ func keyFrame(p []byte) bool {
 	return false
 }
 
+// paramSetNAL reports whether a bare H.264/H.265 NAL unit is a parameter set or
+// SEI that a decoder needs before it can open a key frame: VPS/SPS/PPS/SEI for
+// H.265, SPS/PPS/SEI for H.264. The NAL header starts right after the Annex-B
+// start code.
+func paramSetNAL(p []byte, format string) bool {
+	off := 0
+	switch {
+	case bytes.HasPrefix(p, []byte{0, 0, 0, 1}):
+		off = 4
+	case bytes.HasPrefix(p, []byte{0, 0, 1}):
+		off = 3
+	default:
+		return false
+	}
+	if off >= len(p) {
+		return false
+	}
+	b := p[off]
+	if b&0x80 != 0 {
+		return false
+	}
+	if format == "h264" {
+		switch b & 0x1f {
+		case 6, 7, 8: // SEI, SPS, PPS
+			return true
+		}
+		return false
+	}
+	switch (b >> 1) & 0x3f {
+	case 32, 33, 34, 39, 40: // VPS, SPS, PPS, SEI prefix/suffix
+		return true
+	}
+	return false
+}
+
 // payloadOf is the bytes this frame will actually hand to the demuxer.
 func payloadOf(f frame) []byte {
 	if f.skip < 0 || f.skip >= len(f.payload) {
@@ -65,24 +98,34 @@ func payloadOf(f frame) []byte {
 }
 
 // seekTo moves the stream's start to the key frame nearest before at and pays
-// the demuxer the pack header it needs to lock on. It runs once, before any
+// the demuxer whatever headers it needs to lock on. It runs once, before any
 // read, so the stream is not locked.
+//
+// Bare RTP-video captures (hevc/h264) use the capture's wall clock: some
+// GB28181 devices clock G.711 audio and H.265 video off the same SSRC with
+// incompatible RTP timestamp steps, so seeking by RTP ts lands in the wrong
+// place or not at all. MPEG-PS captures keep the 90 kHz clock, which is what
+// their PES timestamps use.
 func (s *Stream) seekTo(at time.Duration) {
 	frames := s.frames
 	if len(frames) < 2 {
 		return
 	}
-	base := frames[0].ts
-	ticks := uint32(at.Nanoseconds() * 90000 / int64(time.Second))
-	if ticks == 0 {
-		return
-	}
 
-	// The last frame at or before the target; timestamps wrap at 32 bits, so
-	// the unsigned distance from the first one is the clock read forward.
+	baseWall := frames[0].wall
+	baseTS := frames[0].ts
+	frameNS := func(f frame) int64 {
+		if s.useWall && f.hasWall {
+			return (f.wall - baseWall) * int64(time.Microsecond)
+		}
+		return int64(f.ts-baseTS) * int64(time.Second) / 90000
+	}
+	targetNS := int64(at)
+
+	// The last frame at or before the target.
 	idx := 0
 	for i, f := range frames {
-		if f.ts-base <= ticks {
+		if frameNS(f) <= targetNS {
 			idx = i
 			continue
 		}
@@ -103,14 +146,30 @@ func (s *Stream) seekTo(at time.Duration) {
 	}
 
 	start := key
-	for i, steps := key, 0; i >= 0 && steps < seekRewindFrames; i, steps = i-1, steps+1 {
-		if bytes.HasPrefix(payloadOf(frames[i]), psPackStart) {
-			start = i
-			break
+	if s.format == "mpeg" {
+		for i, steps := key, 0; i >= 0 && steps < seekRewindFrames; i, steps = i-1, steps+1 {
+			if bytes.HasPrefix(payloadOf(frames[i]), psPackStart) {
+				start = i
+				break
+			}
+		}
+	} else {
+		// A bare Annex-B stream has no PS pack headers; the decoder needs the
+		// VPS/SPS/PPS that immediately precede the IDR to initialize.
+		for i, steps := key-1, 0; i >= 0 && steps < 8; i, steps = i-1, steps+1 {
+			if paramSetNAL(payloadOf(frames[i]), s.format) {
+				start = i
+			} else {
+				break
+			}
 		}
 	}
 
 	s.frames = frames[start:]
 	s.next, s.cur = 0, nil
-	s.start = time.Duration(int64(s.frames[0].ts-base) * int64(time.Second) / 90000)
+	if s.useWall && frames[start].hasWall {
+		s.start = time.Duration(frames[start].wall-baseWall) * time.Microsecond
+	} else {
+		s.start = time.Duration(int64(frames[start].ts-baseTS) * int64(time.Second) / 90000)
+	}
 }
