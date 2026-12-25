@@ -11,6 +11,9 @@ to 64 independent pictures, each pulling and decoding its own live stream or
 local file. No web view, no login, no cluster — the address goes straight into
 a window, and everything runs on your machine.
 
+- Download: <https://github.com/xukongzangpusa/cundi/releases>
+- Baidu Netdisk: <https://pan.baidu.com/s/1DvMbu9fOLu9nujduBvlCwA?pwd=99qx>
+
 ## Why this project?
 
 - **Just for fun.** Building a player from the UI framework up — native
