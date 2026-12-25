@@ -131,10 +131,10 @@ func (a *App) menuBarView() {
 						a.closeMenuFlyout()
 					} else {
 						// Another menu or none: close what is open, open this one.
-						a.closeMenuFlyout()
-						a.menuOpen.Set(i)
-						a.openMenuFlyout(i, btn)
+						a.openMenuBarFlyout(i, btn)
 					}
+				}).OnHover(func(in bool) {
+					a.hoverMenuBarItem(i, btn, in)
 				}).Children(func() {
 					ui.Text(live(a.rev.menu, func() string { return T(id) })).Style(s.FontSize(12), s.Hover(s.TextColor(s.Palette.Text)),
 						s.Dynamic(func() s.Attr {
@@ -177,6 +177,27 @@ func flyoutAnchor(b ui.Rect, zoom float32) mygo.Rectangle {
 	return mygo.Rectangle{X: x, Y: y, Width: right - x, Height: bottom - y}
 }
 
+// openMenuBarFlyout switches the bar to menu i: closes whatever drop-down is
+// open and opens i's under its button.
+func (a *App) openMenuBarFlyout(i int, anchor ui.Element) {
+	a.closeMenuFlyout()
+	a.menuOpen.Set(i)
+	a.openMenuFlyout(i, anchor)
+}
+
+// hoverMenuBarItem moves an already-open drop-down to another top-level menu
+// as the pointer reaches that button, without opening menus on a cold hover.
+func (a *App) hoverMenuBarItem(i int, anchor ui.Element, in bool) {
+	if !shouldSwitchMenuOnHover(in, a.menuFlyoutActive(), a.menuOpen.Peek(), i) {
+		return
+	}
+	a.openMenuBarFlyout(i, anchor)
+}
+
+func shouldSwitchMenuOnHover(in, flyoutOpen bool, openMenu, hoverMenu int) bool {
+	return in && flyoutOpen && openMenu != hoverMenu
+}
+
 // openMenuFlyout creates the drop-down flyout for the menu at index i, anchored
 // on the menu button. The flyout is a window of its own, so it extends beyond
 // the main window's edges and the work area decides where it goes, as a menu
@@ -186,7 +207,7 @@ func (a *App) openMenuFlyout(i int, anchor ui.Element) {
 	if a.win == nil {
 		return
 	}
-	a.menuFlyout = mygo.NewFlyout(mygo.FlyoutOptions{
+	flyout := mygo.NewFlyout(mygo.FlyoutOptions{
 		Parent:     a.win,
 		Anchor:     flyoutAnchor(anchor.Bounds(), a.zoomFactor()),
 		Placement:  mygo.PlacementBottomStart,
@@ -196,8 +217,13 @@ func (a *App) openMenuFlyout(i int, anchor ui.Element) {
 		Shadow:     true,
 		Content:    ui.View(func() { a.menuFlyoutView(i) }),
 	})
-	a.menuFlyout.OnClosed(func() {
+	a.menuFlyout = flyout
+	flyout.OnClosed(func() {
+		if a.menuFlyout != flyout {
+			return
+		}
 		a.menuFlyout = nil
+		a.menuOpen.Set(-1)
 		// The sub-menu flyout is owned by this one and closes with it.
 		a.subMenuFlyout = nil
 		a.subMenuOpen.Set(false)

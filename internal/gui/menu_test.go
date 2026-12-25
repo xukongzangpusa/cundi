@@ -156,6 +156,37 @@ func TestMenuBarHovers(t *testing.T) {
 	}
 }
 
+// TestMenuBarHoverSwitch checks the hover-switch rule and that pointing at a
+// second menu label while no flyout is showing leaves the bar closed.
+func TestMenuBarHoverSwitch(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		in, flyoutOpen      bool
+		openMenu, hoverMenu int
+		want                bool
+	}{
+		{"switch to another menu", true, true, 0, 1, true},
+		{"same menu stays open", true, true, 1, 1, false},
+		{"leaving a label does not switch", false, true, 0, 1, false},
+		{"cold hover does not open a menu", true, false, -1, 1, false},
+		{"stale open index without flyout does not switch", true, false, 0, 1, false},
+	} {
+		if got := shouldSwitchMenuOnHover(tc.in, tc.flyoutOpen, tc.openMenu, tc.hoverMenu); got != tc.want {
+			t.Errorf("%s: shouldSwitchMenuOnHover = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	l := newLibraryApp(t)
+	tt := ui.NewTester(l.View, 1280, 800)
+	defer tt.Close()
+	tt.Frame()
+	tt.MoveTo(pt(115, 38))
+	tt.Frame()
+	if l.menuFlyoutActive() || l.menuOpen.Peek() != -1 {
+		t.Fatalf("hovering another menu with no flyout open opened one: menuOpen=%d flyout=%v", l.menuOpen.Peek(), l.menuFlyoutActive())
+	}
+}
+
 // TestMenuBarLabelsSwitchLanguage renders the bar and switches the language
 // through the real menu action: the six top-level labels are built once, so
 // they must follow the menu revision rather than keeping the first string.
