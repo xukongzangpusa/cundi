@@ -8,6 +8,7 @@ package gui
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -56,6 +57,28 @@ func TestEventJumpSelectsCell(t *testing.T) {
 	l.jumpToEvent(l.events[len(l.events)-1])
 	if l.playerPage.active != 0 {
 		t.Fatalf("active = %d after jumping outside the split, want 0", l.playerPage.active)
+	}
+}
+
+// TestFlashClearsAfterRepeatedJumps: two jumps inside the flash window move the
+// deadline later. The highlight must still clear on the latest deadline.
+func TestFlashClearsAfterRepeatedJumps(t *testing.T) {
+	l := newLibraryApp(t)
+	l.playerPage.split = 4
+	tt := ui.NewTester(l.View, 1280, 800)
+	tt.Frame()
+	l.addEvent(eventWarn, 0, "窗口 1 断开")
+	l.jumpToEvent(l.events[len(l.events)-1])
+	tt.Advance(time.Second)
+	l.addEvent(eventWarn, 1, "窗口 2 断开")
+	l.jumpToEvent(l.events[len(l.events)-1])
+	tt.Advance(time.Second)
+	if l.flashCell != 1 {
+		t.Fatalf("flash = %d, want 1 before the new deadline", l.flashCell)
+	}
+	tt.Advance(time.Second)
+	if l.flashCell != -1 || !l.flashUntil.IsZero() {
+		t.Fatalf("flash = %d/%v, want cleared", l.flashCell, l.flashUntil)
 	}
 }
 
@@ -150,6 +173,38 @@ func TestNoStatusBar(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("已开始当前分屏内全部窗口") {
 		t.Errorf("toast did not show\ntexts: %v", tt.Texts())
+	}
+}
+
+// TestToastRefreshedDeadlineClears: a second toast before the first expires
+// moves the deadline later. The timer must follow the latest deadline, or the
+// old callback is discarded by the deadline check and the pill stays forever.
+func TestToastRefreshedDeadlineClears(t *testing.T) {
+	l := newLibraryApp(t)
+	tt := ui.NewTester(l.View, 1280, 800)
+	tt.Frame()
+	l.toast("第一条")
+	tt.Frame()
+	tt.Advance(1500 * time.Millisecond)
+	l.toast("第二条")
+	tt.Frame()
+	// 2.5s after 第一条, only 1.0s after 第二条: the old deadline must not clear it.
+	tt.Advance(1000 * time.Millisecond)
+	if !tt.HasText("第二条") {
+		t.Fatalf("refreshed toast vanished on the old deadline\ntexts: %v", tt.Texts())
+	}
+	tt.Advance(1500 * time.Millisecond)
+	if tt.HasText("第二条") {
+		t.Fatalf("refreshed toast never went away\ntexts: %v", tt.Texts())
+	}
+	// A normal toast after 撤销 also moves the deadline, this time earlier.
+	l.toastUndo("可撤销", func() {})
+	tt.Frame()
+	l.toast("普通提示")
+	tt.Frame()
+	tt.Advance(2500 * time.Millisecond)
+	if tt.HasText("普通提示") || tt.HasText("可撤销") {
+		t.Fatalf("toast after undo did not clear\ntexts: %v", tt.Texts())
 	}
 }
 

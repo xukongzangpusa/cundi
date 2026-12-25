@@ -171,9 +171,20 @@ func (a *App) syncTheme() {
 }
 
 // after schedules fn on the main thread after d under key: scheduling the same
-// key again replaces the earlier deadline, so a repeated request never piles
-// timers up.
+// key again keeps the earliest deadline, so a repeated request never piles
+// timers up. Use afterLatest when the deadline itself can move later.
 func (a *App) after(key string, d time.Duration, fn func()) {
+	a.scheduleAfter(key, d, false, fn)
+}
+
+// afterLatest schedules fn on the main thread after d under key, always moving
+// to the new deadline when the same key is scheduled again. This is for a
+// one-shot whose expiry is refreshed before it fires, such as a toast.
+func (a *App) afterLatest(key string, d time.Duration, fn func()) {
+	a.scheduleAfter(key, d, true, fn)
+}
+
+func (a *App) scheduleAfter(key string, d time.Duration, latest bool, fn func()) {
 	if d < 0 {
 		d = 0
 	}
@@ -190,8 +201,13 @@ func (a *App) after(key string, d time.Duration, fn func()) {
 		a.timers = map[string]time.Time{}
 	}
 	at := c.Now().Add(d)
-	if prev, ok := a.timers[key]; ok && !at.Before(prev) {
-		return
+	if prev, ok := a.timers[key]; ok {
+		if at.Equal(prev) {
+			return
+		}
+		if !latest && at.After(prev) {
+			return
+		}
 	}
 	a.timers[key] = at
 	c.After(d, func() {
@@ -635,15 +651,16 @@ func (a *App) updateChrome() {
 	}
 }
 
-// flashCellFor highlights cell for d so an event jump is easy to find.
+// flashCellFor highlights cell for d so an event jump is easy to find. A later
+// jump moves the deadline, so the timer follows the latest one.
 func (a *App) flashCellFor(cell int, d time.Duration) {
 	a.flashCell = cell
-	a.flashUntil = time.Now().Add(d)
+	a.flashUntil = a.uiClock().Add(d)
 	until := a.flashUntil
 	if a.flashUntilSig != nil {
 		a.flashUntilSig.Set(until.UnixNano())
 	}
-	a.after("flash", d, func() {
+	a.afterLatest("flash", until.Sub(a.uiClock()), func() {
 		if a.flashUntil.Equal(until) {
 			a.flashCell = -1
 			a.flashUntil = time.Time{}
@@ -657,12 +674,12 @@ func (a *App) flashCellFor(cell int, d time.Duration) {
 // holdListedMark raises the play list's transient mark on the windows showing
 // the selected row for d.
 func (a *App) holdListedMark(d time.Duration) {
-	a.listedUntil = time.Now().Add(d)
+	a.listedUntil = a.uiClock().Add(d)
 	until := a.listedUntil
 	if a.listedSig != nil {
 		a.listedSig.Set(until.UnixNano())
 	}
-	a.after("listed", d, func() {
+	a.afterLatest("listed", until.Sub(a.uiClock()), func() {
 		if a.listedUntil.Equal(until) {
 			a.listedUntil = time.Time{}
 			if a.listedSig != nil {

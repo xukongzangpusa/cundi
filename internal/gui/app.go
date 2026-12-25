@@ -386,10 +386,23 @@ func (a *App) post(fn func()) {
 	a.headlessMu.Unlock()
 }
 
+// uiClock is the clock deadlines live on: the window's clock when one is
+// driving the view, and time.Now otherwise. Timers are scheduled on the same
+// clock, so a deadline and its callback always agree.
+func (a *App) uiClock() time.Time {
+	if c := currentCtx(); c != nil {
+		return c.Now()
+	}
+	if a.mainCtx != nil {
+		return a.mainCtx.Now()
+	}
+	return time.Now()
+}
+
 // toast shows the bottom-center pill for 2.2 seconds.
 func (a *App) toast(text string) {
 	a.toastText.Set(text)
-	a.toastUntil = time.Now().Add(2200 * time.Millisecond)
+	a.toastUntil = a.uiClock().Add(2200 * time.Millisecond)
 	a.toastFn = nil
 	a.toastText.Notify()
 	a.armToastClear()
@@ -400,7 +413,7 @@ func (a *App) toast(text string) {
 func (a *App) toastUndo(text string, undo func()) {
 	a.toastFn = undo
 	a.toastText.Set(text)
-	a.toastUntil = time.Now().Add(6 * time.Second)
+	a.toastUntil = a.uiClock().Add(6 * time.Second)
 	a.toastText.Notify()
 	a.armToastClear()
 }
@@ -410,15 +423,18 @@ func (a *App) clearToast() {
 	a.toastFn = nil
 	a.toastText.Set("")
 	a.toastUntil = time.Time{}
+	delete(a.timers, "toast")
 }
 
-// armToastClear schedules the pill's disappearance for when its time is up.
+// armToastClear schedules the pill's disappearance for when its time is up. A
+// second toast before the first expires moves the deadline later, so the timer
+// must follow the latest one rather than keep the earliest.
 func (a *App) armToastClear() {
 	until := a.toastUntil
 	if until.IsZero() {
 		return
 	}
-	a.after("toast", time.Until(until), func() {
+	a.afterLatest("toast", until.Sub(a.uiClock()), func() {
 		if a.toastUntil.Equal(until) {
 			a.clearToast()
 		}
