@@ -8,6 +8,7 @@ package gui
 import (
 	"context"
 	"fmt"
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -15,8 +16,8 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/xukongzangpusa/cundi/pkg/conf"
 	"github.com/xukongzangpusa/cundi/internal/data"
+	"github.com/xukongzangpusa/cundi/pkg/conf"
 )
 
 // libraryApp wires the real sqlite DAOs into the panel, so a test exercises the
@@ -106,17 +107,17 @@ func TestLibraryPanelCollapses(t *testing.T) {
 	}
 	tt := ui.NewTester(l.View, 1280, 800)
 	tt.Frame()
-	if !tt.HasText("播放列表") {
+	if !tt.HasExactText("播放列表") {
 		t.Fatalf("shown play list is missing its head\ntexts: %v", tt.Texts())
 	}
 
 	l.toggleTreeVisible()
 	tt.Advance(100 * time.Millisecond)
-	if l.treeVisible.Peek() || !tt.HasText("播放列表") || !tt.Animating() {
+	if l.treeVisible.Peek() || !tt.HasExactText("播放列表") || !tt.Animating() {
 		t.Fatalf("folded play list did not slide out\ntexts: %v", tt.Texts())
 	}
 	tt.Advance(200 * time.Millisecond)
-	if tt.Animating() || tt.HasText("播放列表") {
+	if tt.Animating() || tt.HasExactText("播放列表") {
 		t.Fatalf("folded play list stayed on screen\ntexts: %v", tt.Texts())
 	}
 	if !tt.HasText("1 分屏") {
@@ -126,29 +127,31 @@ func TestLibraryPanelCollapses(t *testing.T) {
 
 	l.toggleTreeVisible()
 	tt.Advance(100 * time.Millisecond)
-	if !l.treeVisible.Peek() || !tt.HasText("播放列表") || !tt.Animating() {
+	if !l.treeVisible.Peek() || !tt.HasExactText("播放列表") || !tt.Animating() {
 		t.Fatalf("shown play list did not slide in\ntexts: %v", tt.Texts())
 	}
 	tt.Advance(200 * time.Millisecond)
-	if tt.Animating() || !tt.HasText("播放列表") {
+	if tt.Animating() || !tt.HasExactText("播放列表") {
 		t.Fatalf("shown play list did not come to rest\ntexts: %v", tt.Texts())
 	}
 	shot(t, tt, "library-open")
 }
 
-// TestPanelWindowWidth: the window grows by the panel's pixels at the current
-// interface scale, so the wall beside it keeps its width, and it never folds
-// under the window's floor.
+// TestPanelWindowWidth: the outer window width grows by the panel's pixels at
+// the current interface scale, so the wall beside it keeps its width, and it
+// never folds under the window's floor.
 func TestPanelWindowWidth(t *testing.T) {
-	const wall = 800
-	if got := panelWindowWidth(wall, 302, 1); got != 1102 {
-		t.Errorf("at 100%% the window is %d, want 1102", got)
+	if got := panelTargetOuterWidth(816, 0, 302, 1); got != 1118 {
+		t.Errorf("at 100%% the outer width is %d, want 1118", got)
 	}
-	if got := panelWindowWidth(wall, 302, 1.15); got != 1267 {
-		t.Errorf("at 115%% the window is %d, want 1267", got)
+	if got := panelTargetOuterWidth(936, 0, 302, 1.15); got != 1283 {
+		t.Errorf("at 115%% the outer width is %d, want 1283", got)
 	}
-	if got := panelWindowWidth(100, 0, 1); got != minWindowWidth {
-		t.Errorf("at the floor the window is %d, want %d", got, minWindowWidth)
+	if got := panelTargetOuterWidth(816, 302, 0, 1); got != 514 {
+		t.Errorf("folding 302 gives outer width %d, want 514", got)
+	}
+	if got := panelTargetOuterWidth(100, 0, 0, 1); got != minWindowWidth {
+		t.Errorf("at the floor the outer width is %d, want %d", got, minWindowWidth)
 	}
 }
 
@@ -813,7 +816,7 @@ func TestRowClickKeepsTreeStill(t *testing.T) {
 	l.lib.open = map[string]bool{data.GroupAllID: true, data.GroupRecentID: true}
 	tt := ui.NewTester(l.View, 1000, 640)
 	tt.Frame()
-	tt.Wheel(pt(830,  300),  0,  -300, false, 0)
+	tt.Wheel(pt(830, 300), 0, -300, false, 0)
 	tt.Frame()
 
 	visible := func() []string {
@@ -1295,5 +1298,85 @@ func TestInspectorSizesPersist(t *testing.T) {
 	if restarted.infoW != 900 || restarted.infoH != 620 {
 		t.Fatalf("info size after restart = %dx%d, want 900x620",
 			restarted.infoW, restarted.infoH)
+	}
+}
+
+// TestPanelWindowOuterBoundsCycle drives the outer-width + SetBounds model the
+// slide uses at fractional interface zooms and with frame chrome, simulating
+// SetBounds's DIP<->pixel rounding at non-100% display DPIs as well as mid-slide
+// reversals. It requires both outer width and height to stay exact.
+func TestPanelWindowOuterBoundsCycle(t *testing.T) {
+	const openW = float32(296 + panelGripWidth)
+	for _, zoom := range []float32{1, 1.15, 1.25, 1.5, 1.33} {
+		for _, dpiScale := range []float64{1, 1.25, 1.5} {
+			for _, chromePx := range []int{0, 16, 32} {
+				const startOuter = 960
+				// SetBounds converts DIP to physical pixels (toPx) and Bounds
+				// converts the window rect back to DIPs. Only width changes;
+				// height and X/Y stay untouched.
+				outerPx := int(math.Round(startOuter * dpiScale))
+				outerDIPs := int(math.Round(float64(outerPx) / dpiScale))
+				roomLayout := func() float32 {
+					clientPx := outerPx - chromePx
+					clientDIPs := math.Round(float64(clientPx) / dpiScale)
+					return float32(clientDIPs) / zoom
+				}
+
+				runSlide := func(from, to, wall float32, base int, endP float32) float32 {
+					steps := int(math.Round(float64(endP * 12)))
+					if steps < 1 {
+						steps = 1
+					}
+					for i := 1; i <= steps; i++ {
+						p := float32(i) / 12
+						if p > endP {
+							p = endP
+						}
+						w := from + (to-from)*ui.EaseOut(p)
+						if endP == 1 && i == steps {
+							w = to
+						}
+						targetDIPs := panelTargetOuterWidth(base, from, w, zoom)
+						// SetBounds: only width changes; height and X/Y untouched.
+						outerPx = int(math.Round(float64(targetDIPs) * dpiScale))
+						outerDIPs = int(math.Round(float64(outerPx) / dpiScale))
+					}
+					if endP == 1 {
+						return to
+					}
+					return panelShownInRoom(roomLayout(), wall)
+				}
+
+				for cycle := 1; cycle <= 15; cycle++ {
+					shown := float32(0)
+					baseShow := outerDIPs
+					wallShow := roomLayout() - shown
+					shown = runSlide(shown, openW, wallShow, baseShow, 1)
+					if math.Abs(float64(shown-openW)) > 1 {
+						t.Fatalf("zoom=%v dpi=%v cycle=%d: settled open shell = %v, want %v", zoom, dpiScale, cycle, shown, openW)
+					}
+
+					// Fold partway, then reverse mid-slide back to open.
+					baseHide := outerDIPs
+					wallHide := roomLayout() - shown
+					mid := runSlide(shown, 0, wallHide, baseHide, 0.4)
+					baseMid := outerDIPs
+					shown = runSlide(mid, openW, wallHide, baseMid, 1)
+
+					// Fold cleanly back to closed.
+					baseFold := outerDIPs
+					wallFold := roomLayout() - shown
+					shown = runSlide(shown, 0, wallFold, baseFold, 1)
+					if shown != 0 {
+						t.Fatalf("zoom=%v cycle=%d: closed shell = %v, want 0", zoom, cycle, shown)
+					}
+
+					if math.Abs(float64(outerDIPs-startOuter)) > 1 {
+						t.Fatalf("zoom=%v dpi=%v chromePx=%d cycle=%d: outer width drifted from %d to %d",
+							zoom, dpiScale, chromePx, cycle, startOuter, outerDIPs)
+					}
+				}
+			}
+		}
 	}
 }

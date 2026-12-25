@@ -954,7 +954,7 @@ func (a *App) toolbarRow() {
 			listInk = s.Palette.Accent
 			lbAttrs = append(lbAttrs, s.Background(s.Palette.Accent.Alpha(0.10)))
 		}
-		lb := ui.ButtonBase().Style(lbAttrs...).Tooltip(listTip)
+		lb := ui.ButtonBase().Style(lbAttrs...).Tooltip(listTip).Label(listTip)
 		lb.OnClick(a.toggleTreeVisible).Children(func() {
 			icon("list", 13, listInk)
 		})

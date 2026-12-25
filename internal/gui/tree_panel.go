@@ -90,9 +90,15 @@ func (a *App) panelShellWidth() float32 {
 }
 
 // panelShownWidthNow is the width the shell shows before a toggle starts its
-// slide: where the slide is if one runs, else the open or folded width.
+// slide: where the slide is if one runs, else the open or folded width. During
+// a window-resizing slide it returns panelAnimNext — the exact width the
+// window's outer size was last derived from — so a mid-slide reversal pairs the
+// same (from, baseOuter) and lands on the exact canonical width again.
 func (a *App) panelShownWidthNow() float32 {
 	if a.panelAnimOn {
+		if a.panelAnimResize {
+			return a.panelAnimNext
+		}
 		return a.panelW.Peek()
 	}
 	if a.treeVisible.Peek() {
@@ -127,15 +133,20 @@ func (a *App) startPanelSlide(show bool, from float32) {
 		return
 	}
 	resize, wall := false, float32(0)
+	baseOuter := 0
 	if a.win != nil && !a.win.IsMaximized() && !a.win.IsFullScreen() && !a.win.IsMinimized() {
 		room := c.Size().Peek().Width
+		outerW := a.win.Bounds().Width
 		switch {
 		case a.panelAnimOn && a.panelAnimResize:
-			// Mid-slide the window is already the wall's width plus the list's.
+			// Mid-slide reversal: pair from with the exact outer width it
+			// produced in the previous slide (not a possibly stale GetWindowRect).
 			resize, wall = true, a.panelAnimWall
+			baseOuter = panelTargetOuterWidth(a.panelAnimBaseOuter, a.panelAnimFrom, from, a.zoomFactor())
 		case show:
 			// Showing: the window grows and the wall keeps its width.
 			resize, wall = true, room
+			baseOuter = outerW
 		default:
 			// Hiding: the window gives back the panel's pixels, unless the
 			// wall it would fold to is under the window's floor.
@@ -143,15 +154,21 @@ func (a *App) startPanelSlide(show bool, from float32) {
 			if wall < 0 {
 				wall = 0
 			}
-			width := float32(a.win.Bounds().Width) - float32(math.Round(float64(from*a.zoomFactor())))
+			width := float32(outerW) - float32(math.Round(float64(from*a.zoomFactor())))
 			resize = width >= minWindowWidth
+			if resize {
+				baseOuter = outerW
+			}
 		}
 	}
 	a.panelAnimOn = true
 	a.panelAnimResize = resize
+	a.panelAnimLanding = false
+	a.panelAnimBaseOuter = baseOuter
 	a.panelAnimFrom, a.panelAnimTo = from, target
 	a.panelAnimWall = wall
 	a.panelAnimAt = c.Now()
+	a.panelAnimNext = from
 	a.panelW.Set(from)
 	if resize {
 		a.wallLock.Set(wall)
@@ -167,6 +184,7 @@ func (a *App) stopPanelSlide() {
 	a.panelAnimOn = false
 	a.panelAnimResize = false
 	a.panelResizePending = false
+	a.panelAnimLanding = false
 	if a.panelLoop != nil && a.panelLoop.Running() {
 		a.panelLoop.Stop()
 	}
@@ -200,6 +218,7 @@ func (a *App) stepPanelSlide(f ui.Frame) bool {
 			// The OS owns the bounds now: finish the slide inside the frame.
 			a.panelAnimResize = false
 			a.panelResizePending = false
+			a.panelAnimLanding = false
 			if a.wallLock != nil {
 				a.wallLock.Set(0)
 			}
@@ -208,13 +227,12 @@ func (a *App) stepPanelSlide(f ui.Frame) bool {
 	if a.panelAnimResize && a.win != nil {
 		a.panelAnimNext, a.panelResizePending = w, true
 		if p >= 1 {
-			a.panelAnimOn = false
-			a.panelAnimResize = false
+			// afterPanelFrame applies this last resize once the frame is on
+			// screen and then releases the wall lock and panelAnimOn; holding
+			// them until then avoids a one-frame reflow and keeps transient
+			// sizes out of the remembered window size (height never changes).
+			a.panelAnimLanding = true
 			a.panelW.Set(a.panelAnimTo)
-			if a.wallLock != nil {
-				a.wallLock.Set(0)
-			}
-			a.savePrefs()
 			return false
 		}
 		a.panelW.Set(a.panelShownWidth())
@@ -233,11 +251,26 @@ func (a *App) stepPanelSlide(f ui.Frame) bool {
 // painted: the next frame then lays out in the new room with the list already
 // filling it, so the wall keeps its width and nothing is painted short.
 func (a *App) afterPanelFrame() {
-	if !a.panelResizePending {
-		return
+	if a.panelResizePending {
+		a.panelResizePending = false
+		a.setPanelWindowWidth(a.panelAnimNext)
 	}
-	a.panelResizePending = false
-	a.setPanelWindowWidth(a.panelAnimNext)
+	if a.panelAnimOn && a.panelAnimLanding {
+		a.landPanelSlide()
+	}
+}
+
+// landPanelSlide finishes a window-resizing slide after its final outer
+// width has been applied, releasing the wall and recording preferences.
+func (a *App) landPanelSlide() {
+	a.panelAnimLanding = false
+	a.panelAnimOn = false
+	a.panelAnimResize = false
+	a.panelW.Set(a.panelAnimTo)
+	if a.wallLock != nil {
+		a.wallLock.Set(0)
+	}
+	a.savePrefs()
 }
 
 // panelShownWidth is the width the list fills in the room the frame has over
@@ -250,33 +283,53 @@ func (a *App) panelShownWidth() float32 {
 	if c == nil {
 		return a.panelW.Peek()
 	}
-	w := c.Size().Peek().Width - a.panelAnimWall
+	return panelShownInRoom(c.Size().Peek().Width, a.panelAnimWall)
+}
+
+// panelShownInRoom is the list's layout width in a content room of room layout
+// DIPs when the wall is held at wall layout DIPs.
+func panelShownInRoom(room, wall float32) float32 {
+	w := room - wall
 	if w < 0 {
 		return 0
 	}
 	return w
 }
 
-// setPanelWindowWidth sets the window to the wall's width plus the list's,
-// keeping its place and height.
+// setPanelWindowWidth sets the window's outer width for the next slide step,
+// keeping its outer position and height exactly where they were. It uses
+// SetBounds on Bounds (outer DIPs), never SetContentSize: MyGo's Windows
+// SetContentBounds places the outer left/top at the client origin and sizes
+// the frame via AdjustWindowRectEx while WM_NCCALCSIZE trims DefWindowProc's
+// borders, so every animation frame shifts the window right and adds/subtracts
+// border pixels (height grows, width drifts). Setting absolute outer width
+// from the slide's starting outer width by delta is exact in both directions.
 func (a *App) setPanelWindowWidth(shown float32) {
 	w := a.win
-	if w == nil {
+	if w == nil || w.IsMaximized() || w.IsFullScreen() || w.IsMinimized() {
 		return
 	}
 	b := w.Bounds()
-	width := panelWindowWidth(a.panelAnimWall, shown, a.zoomFactor())
+	if b.Width <= 0 || b.Height <= 0 {
+		return
+	}
+	width := panelTargetOuterWidth(a.panelAnimBaseOuter, a.panelAnimFrom, shown, a.zoomFactor())
 	if width == b.Width {
 		return
 	}
 	w.SetBounds(mygo.Rectangle{X: b.X, Y: b.Y, Width: width, Height: b.Height})
 }
 
-// panelWindowWidth is the window width, in the window's DIPs, that holds a wall
-// of wall DIPs beside a play list of shown DIPs at the interface scale zoom,
-// never under the window's floor.
-func panelWindowWidth(wall, shown, zoom float32) int {
-	width := int(math.Round(float64((wall + shown) * zoom)))
+// panelTargetOuterWidth is the outer window width in window DIPs (for
+// Window.SetBounds) for a shown list width of shown layout DIPs, relative to
+// a slide that started with baseOuter outer DIPs and a shown panel of from
+// layout DIPs. Deriving from the starting integer width by the delta (rather
+// than converting wall+panel back and forth) makes a show and fold round-trip
+// exact at fractional interface scales too: round(x*z) and round(-x*z)
+// cancel instead of both rounding half away from zero. minWindowWidth matches
+// WindowOptions.MinWidth, which (without ContentLimits) bounds the outer width.
+func panelTargetOuterWidth(baseOuter int, from, shown, zoom float32) int {
+	width := baseOuter + int(math.Round(float64((shown-from)*zoom)))
 	if width < minWindowWidth {
 		return minWindowWidth
 	}
