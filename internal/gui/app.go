@@ -165,6 +165,11 @@ func (a *App) workspaceView() {
 	})
 }
 
+// workspaceTopGap is the chrome gap between the menu row and the wall's black
+// card. Both columns share it so the play list's divider starts level with the
+// card instead of poking up into the gap.
+const workspaceTopGap = 8
+
 // wallWithPanels lays out the play list beside the wall, resizable and clamped
 // to 160..420. The events left for a window of their own, so the wall keeps
 // every pixel the play list does not take.
@@ -175,7 +180,7 @@ func (a *App) workspaceView() {
 // While the window resizes for the slide, wallLock holds the wall at the width
 // it had so the pictures keep their size.
 func (a *App) wallWithPanels() {
-	row := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
+	row := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip), s.Padding(workspaceTopGap, 0, 0, 0))
 	row.Children(func() {
 		a.playerWallColumn()
 		a.playListShell(row)

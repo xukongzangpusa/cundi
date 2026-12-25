@@ -241,6 +241,23 @@ func TestLibraryPanelGripResizes(t *testing.T) {
 	}
 }
 
+// TestPlayListDividerStartsAtWorkspaceGap: the divider sits on the same top
+// line as the wall's black card, sharing the workspace's top chrome gap, so no
+// stray vertical line pokes up above the card under the menu row.
+func TestPlayListDividerStartsAtWorkspaceGap(t *testing.T) {
+	l := newLibraryApp(t)
+	tt := ui.NewTester(l.wallWithPanels, 1280, 800)
+	tt.Frame()
+	r, ok := tt.Find("Divider")
+	if !ok {
+		t.Fatalf("no divider grip in the play list\ntexts: %v", tt.Texts())
+	}
+	if math.Abs(float64(r.Y-workspaceTopGap)) > 1 {
+		t.Fatalf("divider top = %v, want %v (workspace top gap)", r.Y, workspaceTopGap)
+	}
+	shot(t, tt, "divider")
+}
+
 // TestLibrarySearchFiltersSources checks the name-or-address search, which the
 // panel debounces and then reloads.
 func TestLibrarySearchFiltersSources(t *testing.T) {

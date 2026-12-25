@@ -133,7 +133,7 @@ func (a *App) playerPageView() {
 	// rounded black card. The card fills the workspace edge to edge — bottom, left
 	// and right — so its corners round exactly like the window's; only the top
 	// keeps the chrome gap under the menu.
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background), s.Padding(8, 0, 0, 0)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Background(func() s.Color { return a.stageFillLive() }), s.Overflow(s.Clip)).Children(func() {
 			a.playerGridArea()
 			a.playerToolbar()
