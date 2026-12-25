@@ -41,8 +41,9 @@ Nine camera feeds with the play list open:
 _Camera frames are real surveillance stills from public reports, shown here only
 to illustrate playback._
 
-Eight appearances ship — follow-the-system, dark, light, cinnabar, black gold,
-turquoise, lacquer and paper. Every panel, dialog and peer window repaints from
+**26 themes** ship across the default, dark and light groups. Open *Appearance →
+More Themes…* to browse them — selecting a swatch previews the whole window
+immediately, and *OK* saves it. Every panel, dialog and peer window repaints from
 the same appearance tokens.
 
 ## Supported formats and protocols
@@ -267,9 +268,9 @@ Either file drops straight onto a window.
 - **Honest information.** Codec, resolution, frame rate and bitrate come from
   FFmpeg's real data; what the stream does not provide is shown as unavailable,
   never invented.
-- **Two languages, eight appearances, interface scaling.** Simplified Chinese
-  and English, a custom zoom level, and a layout that is remembered between
-  starts.
+- **Two languages, 26 themes, interface scaling.** Simplified Chinese and
+  English, 26 themes with live preview in the theme picker, a custom zoom level,
+  and a layout that is remembered between starts.
 
 ## Roadmap
 

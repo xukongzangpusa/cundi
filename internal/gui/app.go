@@ -13,8 +13,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/xukongzangpusa/cundi/pkg/conf"
 	"github.com/xukongzangpusa/cundi/internal/data"
+	"github.com/xukongzangpusa/cundi/pkg/conf"
 )
 
 // View builds the player window once. The elements stay for the life of the
@@ -30,7 +30,7 @@ func (a *App) View() {
 	// A "system" preference follows the OS appearance, which c.Theme() carries at
 	// the start of the pass, before SetTheme replaces it. An explicit choice wins
 	// for the rest of the session.
-	if a.themePref == "system" && !a.themeManual {
+	if a.themePref == "system" && !a.themeManual && !a.themeOpen {
 		a.dark = ui.Untrack(func() bool { return c.Theme().Dark })
 	}
 	c.SetTheme(themeFor(a.effectiveMode()))

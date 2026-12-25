@@ -9,20 +9,31 @@ import "strconv"
 
 func (a *App) styleEntries() []menuEntry {
 	mode := a.themeMode()
-	// The two view switches sit on top: they act on the whole appearance, so the
-	// colour and size pickers below read as their detail.
 	items := []menuEntry{
 		iconOn(a.entry(T("menu.remember"), "", a.remember, false, a.toggleRemember), "pin"),
 		entryIcon("refresh", T("menu.resetDefaults"), "", a.resetDefaultView),
 		menuSep(),
-		heading(T("menu.appearance")),
+		heading(T("theme.menuLabel")),
 	}
+	// Keep the drop-down short: only the three defaults are listed inline. All
+	// named and coloured palettes live in one picker with previews and groups.
 	for _, m := range themeModes {
+		if m.group != themeGroupDefault {
+			continue
+		}
 		m := m
-		items = append(items, iconOn(a.entry(T(m.labelID), "", mode == m.value, false, func() {
+		label := themeOptionTitle(m.value)
+		items = append(items, iconOn(a.entry(label, "", mode == m.value, false, func() {
 			a.setThemeMode(m.value)
 		}), m.icon))
 	}
+	moreHint := ""
+	moreChecked := false
+	if opt, ok := themeOptionFor(mode); ok && opt.group != themeGroupDefault {
+		moreHint = themeOptionTitle(mode)
+		moreChecked = true
+	}
+	items = append(items, iconOn(a.entry(T("theme.more"), moreHint, moreChecked, false, a.openThemeDialog), "palette"))
 	items = append(items, menuSep(), heading(T("menu.interfaceScale")))
 	for _, m := range scaleModes {
 		m := m
@@ -38,24 +49,24 @@ func (a *App) styleEntries() []menuEntry {
 	return items
 }
 
-// themeMode is what the style menu ticks: the stored preference, so 跟随系统
-// stays ticked while the resolved mode may be light or dark.
+// themeMode is what the style menu ticks: the committed preference, not an
+// unconfirmed preview inside the theme picker.
 func (a *App) themeMode() string {
-	for _, m := range themeModes {
-		if m.value == a.themePref {
-			return m.value
-		}
+	if knownThemeMode(a.themePref) {
+		return a.themePref
 	}
 	return "system"
 }
 
-// effectiveMode is the mode actually painted: a following-system preference
-// resolves through the OS appearance the view read this pass, and the three
-// colour looks paint themselves as chosen.
+// effectiveMode is the mode currently painted. While the theme dialog is open
+// a preview draft takes precedence without touching themePref or preferences.
 func (a *App) effectiveMode() string {
-	switch a.themePref {
-	case "cinema", "cinema-light", "red", "yellow", "cyan", "lacquer", "paper":
-		return a.themePref
+	pref := a.themePref
+	if a.themeOpen && knownThemeMode(a.themeDraft) {
+		pref = a.themeDraft
+	}
+	if pref != "system" && knownThemeMode(pref) {
+		return pref
 	}
 	if a.dark {
 		return "cinema"
@@ -64,21 +75,18 @@ func (a *App) effectiveMode() string {
 }
 
 func (a *App) setThemeMode(mode string) {
-	valid := false
-	for _, m := range themeModes {
-		if m.value == mode {
-			valid = true
-			break
-		}
+	switch mode {
+	case "light":
+		mode = "cinema-light"
+	case "dark", "black":
+		mode = "cinema"
 	}
-	if !valid {
+	if !knownThemeMode(mode) {
 		return
 	}
 	a.themePref = mode
 	a.themeManual = mode != "system"
 	if mode != "system" {
-		// Every appearance but 浅色 is a dark canvas, and it reads as dark to the
-		// parts that only ask light or dark, as 多画面全屏's exit hint does.
 		a.dark = darkMode(mode)
 	}
 	a.cfg.UI.Theme = mode

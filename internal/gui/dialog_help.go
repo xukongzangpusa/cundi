@@ -46,6 +46,9 @@ func (a *App) renderStaticDialogs() {
 	if a.seekStepOpen {
 		a.seekStepView()
 	}
+	if a.themeOpen {
+		a.themePickerView()
+	}
 }
 
 func (a *App) helpView() {

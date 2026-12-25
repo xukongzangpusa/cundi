@@ -59,7 +59,7 @@ type PlayerConfig struct {
 // the library exists these values seed AppSetting; after that the database is the
 // source of truth and this section only states what a fresh profile looks like.
 type PlayerUI struct {
-	Theme     string `yaml:"theme"` // system | cinema | cinema-light | red | yellow | cyan
+	Theme     string `yaml:"theme"` // system / cinema / cinema-light or any built-in named theme id
 	TreeRight bool   `yaml:"tree_right"`
 	ListMode  string `yaml:"list_mode"` // panes | tree
 	PageSize  int    `yaml:"page_size"`
@@ -295,6 +295,19 @@ func NormalizePlayer(p PlayerFile) PlayerFile {
 	return p
 }
 
+// supportedPlayerThemes mirrors the built-in palette ids accepted by the GUI.
+// Keeping the check here lets a hand-written YAML seed any picker theme without
+// teaching pkg/conf about the GUI package.
+var supportedPlayerThemes = map[string]struct{}{
+	"system": {}, "cinema": {}, "cinema-light": {},
+	"red": {}, "yellow": {}, "cyan": {}, "lacquer": {}, "paper": {},
+	"one-dark": {}, "dracula": {}, "nord": {}, "tokyo-night": {}, "catppuccin-mocha": {},
+	"monokai": {}, "gruvbox-dark": {}, "ink-night": {},
+	"github-light": {}, "one-light": {}, "solarized-light": {}, "catppuccin-latte": {},
+	"gruvbox-light": {}, "rose-pine-dawn": {}, "ayu-light": {}, "everforest-light": {},
+	"celadon": {}, "ink-wash": {},
+}
+
 // Validate rejects a configuration the player cannot honour.
 func (p PlayerFile) Validate() error {
 	if p.Player.MaxStreams < 0 || p.Player.MaxStreams > maxStreamsBound {
@@ -313,10 +326,8 @@ func (p PlayerFile) Validate() error {
 	if p.Player.ReconnectMax.D() > maxReconnectDelay {
 		return fmt.Errorf("player.reconnect_max %s: want at most %s", p.Player.ReconnectMax.D(), maxReconnectDelay)
 	}
-	switch p.UI.Theme {
-	case "system", "cinema", "cinema-light", "red", "yellow", "cyan":
-	default:
-		return fmt.Errorf("ui.theme %q: want system, cinema, cinema-light, red, yellow or cyan", p.UI.Theme)
+	if _, ok := supportedPlayerThemes[p.UI.Theme]; !ok {
+		return fmt.Errorf("ui.theme %q: unknown built-in theme", p.UI.Theme)
 	}
 	switch p.UI.ListMode {
 	case "panes", "tree":

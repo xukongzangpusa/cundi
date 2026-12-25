@@ -26,7 +26,7 @@ player:
     reconnect_min: 1s
     reconnect_max: 30s
 ui:
-    # 外观：cinema 深色（默认），cinema-light 浅色，system 跟随系统。
+    # 默认外观：cinema 深色，cinema-light 浅色，system 跟随系统；更多命名主题可在界面“外观 → 更多主题”选择。
     theme: cinema
     # 播放列表固定在窗口右侧；此值仅为兼容旧配置保留。
     tree_right: true

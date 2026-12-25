@@ -90,11 +90,15 @@ func TestLoadPlayerRejects(t *testing.T) {
 	}
 }
 
-// TestLoadPlayerAcceptsColourLooks keeps the three colour appearances loadable.
-// The 外观 menu writes one of these names into the profile, so a start that
-// rejected it would refuse the value the player itself chose.
+// TestLoadPlayerAcceptsColourLooks keeps all built-in appearances loadable from
+// YAML, including named themes chosen in the picker and used as a config seed.
 func TestLoadPlayerAcceptsColourLooks(t *testing.T) {
-	for _, theme := range []string{"red", "yellow", "cyan"} {
+	for _, theme := range []string{
+		"system", "cinema", "cinema-light", "red", "yellow", "cyan", "lacquer", "paper",
+		"one-dark", "dracula", "nord", "tokyo-night", "catppuccin-mocha", "monokai", "gruvbox-dark", "ink-night",
+		"github-light", "one-light", "solarized-light", "catppuccin-latte", "gruvbox-light", "rose-pine-dawn",
+		"ayu-light", "everforest-light", "celadon", "ink-wash",
+	} {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "colour.yaml")
 		write(t, path, "ui:\n  theme: "+theme+"\n")

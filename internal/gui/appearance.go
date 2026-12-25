@@ -6,6 +6,7 @@
 package gui
 
 import (
+	"strings"
 	"sync"
 
 	s "github.com/egoist/mygo/style"
@@ -20,27 +21,8 @@ import (
 //
 // 深色 is what a fresh profile opens with; 跟随系统 follows the OS appearance.
 
-// themeModes are the appearance menu's choices. They used to be called 影院 and
-// 影院·浅; a stored document keeps working through normalTheme. Each carries the
-// icon the 外观 menu prints beside its row — the three colour looks draw the
-// object they are named for, in the same line style as 深色's moon.
-//
-// 跟随系统 opens the list: it is the one choice that decides for you, and a
-// reader looking for "just follow the system" should not have to walk past the
-// two looks it chooses between.
-//
-// labelID holds a message id, not wording: the row text is read through T while
-// the menu paints, so a language switch re-labels the list on the next frame.
-var themeModes = []struct{ value, labelID, icon string }{
-	{"system", "theme.followSystem", "monitor"},
-	{"cinema", "theme.dark", "moon"},
-	{"cinema-light", "theme.light", "sun"},
-	{"red", "theme.red", "lacquer"},
-	{"yellow", "theme.gold", "ingot"},
-	{"cyan", "theme.cyan", "gem"},
-	{"lacquer", "theme.lacquer", "lacquerbox"},
-	{"paper", "theme.paper", "paper"},
-}
+// themeModes and the three picker groups live in themes.go. normalTheme keeps
+// retired and hand-written aliases compatible with stored preferences.
 
 // scaleModes are the three interface scales. normal (适中) is the default and
 // the size the operator lands on first; small keeps the old prototype size.
@@ -332,20 +314,26 @@ func (a *App) footChrome() (fill, hair s.Color) {
 // and 黑色 map onto the two looks that remain; an unknown name opens 深色. The
 // colour looks stand for themselves.
 func normalTheme(mode string) string {
+	mode = strings.ToLower(strings.TrimSpace(mode))
 	switch mode {
-	case "cinema-light", "light":
+	case "light":
 		return "cinema-light"
-	case "system":
-		return "system"
-	case "red", "yellow", "cyan", "lacquer", "paper":
+	case "dark", "black":
+		return "cinema"
+	}
+	if knownThemeMode(mode) {
 		return mode
 	}
 	return "cinema"
 }
 
-// lookFor resolves the token set for an appearance.
+// lookFor resolves the token set for an appearance, including named palettes.
 func lookFor(mode string) look {
-	if l, ok := looks[normalTheme(mode)]; ok {
+	id := normalTheme(mode)
+	if l, ok := looks[id]; ok {
+		return l
+	}
+	if l, ok := namedLooks[id]; ok {
 		return l
 	}
 	return looks["cinema"]

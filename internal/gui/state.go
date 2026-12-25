@@ -18,9 +18,9 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/xukongzangpusa/cundi/internal/data"
 	"github.com/xukongzangpusa/cundi/pkg/audio"
 	"github.com/xukongzangpusa/cundi/pkg/conf"
-	"github.com/xukongzangpusa/cundi/internal/data"
 	"github.com/xukongzangpusa/cundi/pkg/player"
 	"github.com/xukongzangpusa/cundi/pkg/pull"
 	"github.com/xukongzangpusa/cundi/pkg/record"
@@ -112,6 +112,11 @@ type App struct {
 	scale       string
 	scaleCustom float32
 	scaleOpen   bool
+	// Theme picker dialog: themeDraft is previewed live through effectiveMode
+	// and only written to themePref when the operator confirms.
+	themeOpen   bool
+	themeDraft  string
+	themeFilter string
 	// remember keeps the stored view: while it is set, a start restores the
 	// appearance, size and panel layout the operator left, and 外观 carries the
 	// switch. defaultUI is the configured first-run view, which both that switch
@@ -220,10 +225,10 @@ type App struct {
 	panelAnimWall   float32
 	// panelAnimNext is the width the window takes for the next frame, set by
 	// the slide and applied after the frame painted (panelResizePending).
-	panelAnimNext     float32
+	panelAnimNext      float32
 	panelResizePending bool
-	panelAnimAt       time.Time
-	panelLoop         *ui.FrameLoop
+	panelAnimAt        time.Time
+	panelLoop          *ui.FrameLoop
 
 	// layouts are the saved snapshots the 媒体 menu lists.
 	layouts          []data.Layout
@@ -448,10 +453,10 @@ type volHUDState struct {
 // wallHoverState is the pointer's presence over the picture area and when it
 // last moved, in unix nanoseconds.
 type wallHoverState struct {
-	on  bool
-	at  int64
-	x   float32
-	y   float32
+	on bool
+	at int64
+	x  float32
+	y  float32
 }
 
 // playerCell is one slot of the wall. Each cell owns its address, stream, picture

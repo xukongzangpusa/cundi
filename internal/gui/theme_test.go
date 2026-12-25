@@ -17,8 +17,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/internal/buildinfo"
-	"github.com/xukongzangpusa/cundi/pkg/conf"
 	"github.com/xukongzangpusa/cundi/internal/data"
+	"github.com/xukongzangpusa/cundi/pkg/conf"
 )
 
 // restart rebuilds the player on the same sqlite file, which is what a restart
@@ -467,10 +467,11 @@ func TestAppearanceRepaintsPanelsAndPanelsResize(t *testing.T) {
 }
 
 // TestInspectorPeersRepaintEveryLook: 分组管理 and 流信息 are peer windows now,
-// so each of the seven appearances must paint them from its own tokens — the
-// band, the panes and the refresh strip — without falling back to a dialog scrim.
+// so every built-in appearance must paint them from its own tokens — the band,
+// the panes and the refresh strip — without falling back to a dialog scrim.
 func TestInspectorPeersRepaintEveryLook(t *testing.T) {
-	for _, name := range []string{"cinema", "cinema-light", "red", "yellow", "cyan", "lacquer", "paper"} {
+	for _, opt := range themeModes {
+		name := opt.value
 		l := newLibraryApp(t)
 		l.setThemeMode(name)
 		l.openManage()

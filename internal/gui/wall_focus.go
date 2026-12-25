@@ -576,6 +576,8 @@ func (a *App) playerShortcuts() {
 func (a *App) escapeAction() {
 	st := &a.lib
 	switch {
+	case a.themeOpen:
+		a.closeThemeDialog()
 	// A layer the manager owns closes in the manager's own Esc handling, not
 	// here: this path belongs to the main window.
 	case st.confirmOpen && !st.confirmOnPeer:
