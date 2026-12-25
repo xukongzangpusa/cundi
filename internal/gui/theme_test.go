@@ -7,6 +7,7 @@ package gui
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image/png"
 	"math"
@@ -749,5 +750,67 @@ func TestMenuHelpAndLayoutEnabled(t *testing.T) {
 		if it == nil || it.disabled || it.onClick == nil {
 			t.Errorf("language row %s is not live", label)
 		}
+	}
+}
+
+// TestDefaultAppearanceDarkMigratesLegacySystem: earlier builds defaulted to
+// system and wrote "theme":"system" on unrelated preference saves. A fresh
+// profile or one carrying that unmarked legacy value opens in 深色, while an
+// explicit 跟随系统 choice still follows the OS after a restart.
+func TestDefaultAppearanceDarkMigratesLegacySystem(t *testing.T) {
+	l := newLibraryApp(t)
+	// Seed exactly what an older build persisted when nothing was chosen.
+	if _, err := data.NewSettingDAO(l.db).Save(context.Background(), `{"theme":"system","treeVisible":true}`); err != nil {
+		t.Fatalf("seed legacy prefs: %v", err)
+	}
+	r := l.restart(t)
+	t.Cleanup(r.Stop)
+	if r.themeMode() != "cinema" || r.effectiveMode() != "cinema" || r.themePref != "cinema" || !r.dark {
+		t.Fatalf("legacy system prefs should open in dark: mode=%q effective=%q pref=%q dark=%v",
+			r.themeMode(), r.effectiveMode(), r.themePref, r.dark)
+	}
+
+	// A YAML seed of system with no stored preference also resolves to 深色.
+	freshDB := newLibraryApp(t)
+	cfg := conf.DefaultPlayer()
+	cfg.UI.Theme = "system"
+	seeded := newTestPlayer(cfg, Store{
+		Sources:  data.NewSourceDAO(freshDB.db),
+		Groups:   data.NewGroupDAO(freshDB.db),
+		Settings: data.NewSettingDAO(freshDB.db),
+	})
+	t.Cleanup(seeded.Stop)
+	if seeded.themePref != "cinema" {
+		t.Fatalf("config seed system = themePref %q, want cinema", seeded.themePref)
+	}
+
+	// Explicit choice through the menu / picker survives restarts.
+	r.setThemeMode("system")
+	r.flushPrefs()
+	explicit := l.restart(t)
+	t.Cleanup(explicit.Stop)
+	if explicit.themePref != "system" || !explicit.themeExplicit {
+		t.Fatalf("explicit system lost across restart: pref=%q explicit=%v", explicit.themePref, explicit.themeExplicit)
+	}
+
+	// Theme picker confirmation of 跟随系统 is explicit too.
+	l.themeOpen = true
+	l.themeDraft = "system"
+	l.confirmThemeDialog()
+	l.flushPrefs()
+	fromPicker := l.restart(t)
+	t.Cleanup(fromPicker.Stop)
+	if fromPicker.themePref != "system" {
+		t.Fatalf("picker system pref = %q, want system", fromPicker.themePref)
+	}
+
+	// 回到默认 restores 深色 and persists that on restart.
+	fromPicker.applyDefaultView()
+	fromPicker.savePrefs()
+	fromPicker.flushPrefs()
+	backToDefault := l.restart(t)
+	t.Cleanup(backToDefault.Stop)
+	if backToDefault.themeMode() != "cinema" || backToDefault.themePref != "cinema" {
+		t.Fatalf("reset default appearance = %q/%q, want cinema", backToDefault.themeMode(), backToDefault.themePref)
 	}
 }

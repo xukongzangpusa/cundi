@@ -14,8 +14,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/xukongzangpusa/cundi/pkg/conf"
 	"github.com/xukongzangpusa/cundi/internal/data"
+	"github.com/xukongzangpusa/cundi/pkg/conf"
 )
 
 // Preferences live in the one-row AppSetting document, the same place the
@@ -30,6 +30,7 @@ type prefsDoc struct {
 	// (nil) still restores its view, which is the default.
 	Remember       *bool           `json:"remember"`
 	Theme          string          `json:"theme"`
+	ThemeExplicit  bool            `json:"themeExplicit,omitempty"`
 	Scale          string          `json:"scale"`
 	ScaleCustom    float32         `json:"scaleCustom"`
 	TreeSide       string          `json:"treeSide"`
@@ -177,6 +178,7 @@ func (a *App) prefs() prefsDoc {
 	return prefsDoc{
 		Remember:       &remember,
 		Theme:          a.themePref,
+		ThemeExplicit:  a.themeExplicit,
 		Scale:          a.scale,
 		ScaleCustom:    a.scaleCustom,
 		TreeSide:       "right",
@@ -353,8 +355,14 @@ func (a *App) loadPrefs() {
 	}
 	a.remember = true
 	a.prefsLoaded = true
-	if p.Theme != "" {
+	// 深色 is the default. Older builds defaulted to system and stored "system"
+	// on unrelated preference saves, so an unmarked "system" is treated as that
+	// legacy default, not an operator choice. Picking 跟随系统 explicitly marks
+	// ThemeExplicit and still follows the OS across restarts.
+	if p.Theme != "" && (p.Theme != "system" || p.ThemeExplicit) {
 		a.themePref = normalTheme(p.Theme)
+		a.themeManual = a.themePref != "system"
+		a.themeExplicit = p.ThemeExplicit || a.themePref != "system"
 		a.dark = darkMode(a.themePref)
 	}
 	// The first build called the 1.3 level "xlarge"; keep that size under its

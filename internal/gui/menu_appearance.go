@@ -55,7 +55,7 @@ func (a *App) themeMode() string {
 	if knownThemeMode(a.themePref) {
 		return a.themePref
 	}
-	return "system"
+	return "cinema"
 }
 
 // effectiveMode is the mode currently painted. While the theme dialog is open
@@ -86,6 +86,7 @@ func (a *App) setThemeMode(mode string) {
 	}
 	a.themePref = mode
 	a.themeManual = mode != "system"
+	a.themeExplicit = true
 	if mode != "system" {
 		a.dark = darkMode(mode)
 	}

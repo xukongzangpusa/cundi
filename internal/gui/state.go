@@ -126,6 +126,9 @@ type App struct {
 	// themeManual records an explicit choice, so a following-system preference is
 	// not overwritten by the OS appearance mid-session.
 	themeManual bool
+	// themeExplicit marks that 跟随系统 was picked by the operator rather than
+	// written as an older build's default; only an explicit system survives load.
+	themeExplicit bool
 	// buttonsDark tracks the theme last given to the system window buttons of the
 	// hidden title bar, so the view repaints them only when the mode changes;
 	// buttonsSet records that the platform was told at least once.

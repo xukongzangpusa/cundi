@@ -83,7 +83,11 @@ func DefaultWindowSize() (int, int) {
 func (a *App) applyDefaultView() {
 	d := a.defaultUI
 	a.themePref = normalTheme(d.Theme)
+	if a.themePref == "system" {
+		a.themePref = "cinema"
+	}
 	a.themeManual = false
+	a.themeExplicit = false
 	a.dark = darkMode(a.themePref)
 	a.cfg.UI.Theme = a.themePref
 	a.scale = "normal"
