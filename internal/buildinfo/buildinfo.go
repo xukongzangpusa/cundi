@@ -3,16 +3,20 @@
 // author: xukongzangpusa
 // email: 459685578@qq.com
 
-// Package buildinfo carries the release identity. The version has one source:
-// the git tag. build.ps1 and build.sh ask `git describe` and pass the answer
-// through -ldflags -X, so a binary built from a tag reports that tag, while
-// `go run` and `go test` report "dev".
+// Package buildinfo carries the release identity. build.ps1 and build.sh inject
+// `git describe`, the short commit and the build date through -ldflags -X. A
+// plain `go build` or `go run` without linker flags still gets a build date from
+// the executable's modification time, so dev builds are dated too.
 //
 // The values are vars rather than consts because the linker can only rewrite a
 // string var. Nothing in the program assigns them.
 package buildinfo
 
-import "strings"
+import (
+	"os"
+	"strings"
+	"time"
+)
 
 var (
 	// Version is what the build script injected: the tag ("0.6.0"), the tag
@@ -22,14 +26,33 @@ var (
 
 	// Commit is the short hash the binary was built from, when git knew it.
 	Commit = ""
+
+	// BuildDate is the local build date in YYYY-MM-DD form, injected by the
+	// packaging scripts. Empty means a plain go build / go run binary.
+	BuildDate = ""
 )
 
-// String is the identity -version and the about box print: the version, plus
-// the commit only when the version does not already name it. `git describe`
-// output ends in the commit, so a dev build shows it once.
-func String() string {
-	if Commit == "" || strings.Contains(Version, Commit) {
-		return Version
+// CompiledDate returns the injected build date, or falls back to the executable
+// file's modification date for plain go builds. The final time.Now fallback only
+// covers environments where the executable cannot be stat'ed.
+func CompiledDate() string {
+	if d := strings.TrimSpace(BuildDate); d != "" {
+		return d
 	}
-	return Version + " (" + Commit + ")"
+	if exe, err := os.Executable(); err == nil {
+		if st, err := os.Stat(exe); err == nil {
+			return st.ModTime().Local().Format("2006-01-02")
+		}
+	}
+	return time.Now().Format("2006-01-02")
+}
+
+// String is the identity -version and the about box print: the version, the
+// commit when the version does not already name it, and the build date.
+func String() string {
+	base := Version
+	if Commit != "" && !strings.Contains(Version, Commit) {
+		base += " (" + Commit + ")"
+	}
+	return base + " · " + CompiledDate()
 }

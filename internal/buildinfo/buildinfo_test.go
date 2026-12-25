@@ -5,10 +5,16 @@
 
 package buildinfo
 
-import "testing"
+import (
+	"regexp"
+	"testing"
+)
+
+var datePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
 // TestDefault checks the un-injected value: `go test` passes no ldflags, so the
-// binary under test must still be recognisable as a development build.
+// binary under test must still be recognisable as a development build and carry
+// a usable build date from its executable file.
 func TestDefault(t *testing.T) {
 	if Version != "dev" {
 		t.Fatalf("un-injected Version = %q, want %q", Version, "dev")
@@ -16,33 +22,38 @@ func TestDefault(t *testing.T) {
 	if Commit != "" {
 		t.Fatalf("un-injected Commit = %q, want empty", Commit)
 	}
-	if got := String(); got != "dev" {
-		t.Fatalf("String() = %q, want %q", got, "dev")
+	if BuildDate != "" {
+		t.Fatalf("un-injected BuildDate = %q, want empty", BuildDate)
+	}
+	if got := CompiledDate(); !datePattern.MatchString(got) {
+		t.Fatalf("fallback CompiledDate() = %q, want YYYY-MM-DD", got)
+	}
+	if got := String(); got != "dev · "+CompiledDate() {
+		t.Fatalf("un-injected String() = %q", got)
 	}
 }
 
-// TestString covers the three shapes a build can carry: a tagged release, a dev
-// build whose describe output already names the commit, and a tagged build with
-// the commit injected separately.
+// TestString covers tagged and dev shapes, with and without a linker-injected
+// date, so a dev build always prints a date.
 func TestString(t *testing.T) {
-	oldVersion, oldCommit := Version, Commit
-	defer func() { Version, Commit = oldVersion, oldCommit }()
+	oldVersion, oldCommit, oldDate := Version, Commit, BuildDate
+	defer func() { Version, Commit, BuildDate = oldVersion, oldCommit, oldDate }()
 
 	cases := []struct {
-		version string
-		commit  string
-		want    string
+		version, commit, date string
+		want                  string
 	}{
-		{"0.6.0", "3051ccc", "0.6.0 (3051ccc)"},
-		{"0.6.0-3-g3051ccc", "3051ccc", "0.6.0-3-g3051ccc"},
-		{"0.6.0-3-g3051ccc-dirty", "3051ccc", "0.6.0-3-g3051ccc-dirty"},
-		{"0.6.0", "", "0.6.0"},
-		{"dev", "", "dev"},
+		{"0.6.0", "3051ccc", "2026-12-25", "0.6.0 (3051ccc) · 2026-12-25"},
+		{"0.6.0-3-g3051ccc", "3051ccc", "2026-12-25", "0.6.0-3-g3051ccc · 2026-12-25"},
+		{"0.6.0-3-g3051ccc-dirty", "3051ccc", "2026-12-25", "0.6.0-3-g3051ccc-dirty · 2026-12-25"},
+		{"0.6.0", "", "2026-12-25", "0.6.0 · 2026-12-25"},
+		{"dev", "3051ccc", "2026-12-25", "dev (3051ccc) · 2026-12-25"},
+		{"dev", "", "", ""},
 	}
 	for _, c := range cases {
-		Version, Commit = c.version, c.commit
-		if got := String(); got != c.want {
-			t.Errorf("Version=%q Commit=%q: String() = %q, want %q", c.version, c.commit, got, c.want)
+		Version, Commit, BuildDate = c.version, c.commit, c.date
+		if got := String(); (c.want != "" && got != c.want) || (c.want == "" && got != "dev · "+CompiledDate()) {
+			t.Errorf("Version=%q Commit=%q BuildDate=%q: String() = %q, want %q", c.version, c.commit, c.date, got, c.want)
 		}
 	}
 }
