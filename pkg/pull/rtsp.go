@@ -105,6 +105,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		DialContext: func(_ context.Context, network, addr string) (net.Conn, error) {
 			return dialer.DialContext(ctx, network, addr)
 		},
+		OnResponse: normalizeRTSPResponse,
 	}
 	if err := c.Start(); err != nil {
 		c.Close()
