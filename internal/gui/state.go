@@ -226,19 +226,18 @@ type App struct {
 	panelAnimFrom   float32
 	panelAnimTo     float32
 	panelAnimWall   float32
-	// panelAnimNext is the width the window takes for the next frame, set by
-	// the slide and applied after the frame painted (panelResizePending).
+	// panelAnimNext is the shown width the window's current outer width was
+	// last derived from (panelShownWidthNow pairs it on a mid-slide reversal).
 	// panelAnimBaseOuter is the outer window width in window DIPs captured when
 	// the slide starts; each frame's outer width is derived from it by delta.
 	panelAnimBaseOuter int
 	panelAnimNext      float32
-	panelResizePending bool
-	// panelAnimLanding keeps panelAnimOn (and wallLock) set through the last
-	// resize's afterPanelFrame, so the window never paints or saves a size
-	// before the final outer width has landed.
-	panelAnimLanding bool
-	panelAnimAt      time.Time
-	panelLoop        *ui.FrameLoop
+	panelAnimAt        time.Time
+	panelLoop          *ui.FrameLoop
+	// panelStepping is set while a step applies the window's bounds: the frame
+	// SetBounds' WM_SIZE draws runs the frame loops again, and that nested run
+	// must not step or resize a second time.
+	panelStepping bool
 
 	// layouts are the saved snapshots the 媒体 menu lists.
 	layouts          []data.Layout

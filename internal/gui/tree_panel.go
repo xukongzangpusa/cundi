@@ -26,7 +26,6 @@ func (a *App) toggleTreeVisible() {
 	a.treeVisible.Set(show)
 	a.savePrefs()
 	a.touchMenu()
-	a.touchWall()
 }
 
 // panelSlideFor is how long the play list takes to come out or fold back. The
@@ -54,7 +53,6 @@ func (a *App) playListShell(row ui.Element) {
 	// The loop that drives the slide belongs to this window and goes with the
 	// page; the view is built once per page, so the old one is already gone.
 	a.panelLoop = ui.OnFrame(a.stepPanelSlide)
-	ui.AfterFrame(a.afterPanelFrame)
 	var shell ui.Element
 	shell = ui.Row().Style(
 		s.Height(s.Fill),
@@ -77,8 +75,14 @@ func (a *App) playListShell(row ui.Element) {
 	})
 }
 
-// panelShellWidth is the width the shell shows now: the width the slide is at
-// while it travels, the open width with the list shown, nothing with it folded.
+// panelShellWidth is the width the shell is laid out at: the full open width
+// while the list is shown, and while a window-resizing slide travels (the
+// window's own edge reveals and covers the list, so its content is painted
+// from the first frame instead of waiting for the slide to land); the slide's
+// own width while the list folds inside a frame that cannot resize (maximized,
+// full screen, tests); and nothing once folded. Every branch reads a signal
+// (panelW or treeVisible/libWidth), so the binding that sizes the shell
+// follows the slide and the list.
 func (a *App) panelShellWidth() float32 {
 	if a.panelAnimOn {
 		return a.panelW.Get()
@@ -163,15 +167,27 @@ func (a *App) startPanelSlide(show bool, from float32) {
 	}
 	a.panelAnimOn = true
 	a.panelAnimResize = resize
-	a.panelAnimLanding = false
 	a.panelAnimBaseOuter = baseOuter
 	a.panelAnimFrom, a.panelAnimTo = from, target
 	a.panelAnimWall = wall
-	a.panelAnimAt = c.Now()
+	// The slide starts its clock on its first frame, not at the click: the
+	// click's own frame also rebuilds the wall and paints, and starting the
+	// clock before that frame made the first step see tens of milliseconds
+	// already elapsed, jumping most of the way at once and then crawling — the
+	// one visible jitter of the toggle. Anchoring to the first step (also when
+	// reversing mid-slide) keeps every frame's width on the ease-out curve.
+	a.panelAnimAt = time.Time{}
 	a.panelAnimNext = from
-	a.panelW.Set(from)
 	if resize {
+		// The window travels, the list does not: the shell holds the list at
+		// its full open width for the whole slide and the window's own edge
+		// reveals it as it grows or covers it as it folds. The list is then
+		// drawn from the first frame — no strip of window background waiting
+		// for the content to pop in once the slide lands.
+		a.panelW.Set(a.libWidth.Peek() + panelGripWidth)
 		a.wallLock.Set(wall)
+	} else {
+		a.panelW.Set(from)
 	}
 	if !a.panelLoop.Running() {
 		a.panelLoop.Start()
@@ -183,8 +199,6 @@ func (a *App) startPanelSlide(show bool, from float32) {
 func (a *App) stopPanelSlide() {
 	a.panelAnimOn = false
 	a.panelAnimResize = false
-	a.panelResizePending = false
-	a.panelAnimLanding = false
 	if a.panelLoop != nil && a.panelLoop.Running() {
 		a.panelLoop.Stop()
 	}
@@ -194,13 +208,27 @@ func (a *App) stopPanelSlide() {
 }
 
 // stepPanelSlide moves the slide one frame on the window's own clock. While
-// the window resizes, the list fills whatever room the frame has over the wall
-// it holds, and the bounds for the next frame's size are left to afterPanelFrame,
-// so the window never grows ahead of what the frame painted: the wall never
-// moves and no strip of the new size goes unpainted.
+// the window resizes, the shell keeps the list at its open width and the wall
+// keeps its own, so each frame paints the same content and the window's edge
+// alone reveals or covers the list. The bounds are applied here, at the start
+// of the frame: SetBounds' WM_SIZE asks the surface to draw at once, and that
+// frame paints at the new size, after which this frame has nothing left to
+// lay out or paint. Resizing after the frame had painted made every step paint
+// twice — once at the old size and once more inside SetBounds — and a step
+// that overran a refresh dropped a frame, which read as the window jittering.
 func (a *App) stepPanelSlide(f ui.Frame) bool {
 	if !a.panelAnimOn {
 		return false
+	}
+	if a.panelStepping {
+		// The frame SetBounds' WM_SIZE draws runs the loops again: let it lay
+		// out and paint at the new size without stepping or resizing again.
+		return true
+	}
+	a.panelStepping = true
+	defer func() { a.panelStepping = false }()
+	if a.panelAnimAt.IsZero() {
+		a.panelAnimAt = f.Now
 	}
 	p := float32(f.Now.Sub(a.panelAnimAt)) / float32(panelSlideFor)
 	if p < 0 {
@@ -217,25 +245,22 @@ func (a *App) stepPanelSlide(f ui.Frame) bool {
 		if a.win.IsMaximized() || a.win.IsFullScreen() || a.win.IsMinimized() {
 			// The OS owns the bounds now: finish the slide inside the frame.
 			a.panelAnimResize = false
-			a.panelResizePending = false
-			a.panelAnimLanding = false
 			if a.wallLock != nil {
 				a.wallLock.Set(0)
 			}
 		}
 	}
 	if a.panelAnimResize && a.win != nil {
-		a.panelAnimNext, a.panelResizePending = w, true
+		a.panelAnimNext = w
 		if p >= 1 {
-			// afterPanelFrame applies this last resize once the frame is on
-			// screen and then releases the wall lock and panelAnimOn; holding
-			// them until then avoids a one-frame reflow and keeps transient
-			// sizes out of the remembered window size (height never changes).
-			a.panelAnimLanding = true
-			a.panelW.Set(a.panelAnimTo)
+			// Land before the last bounds: the frame that size draws already
+			// lays out with the wall released and the shell at its remembered
+			// width, so landing needs no second paint.
+			a.landPanelSlide()
+			a.setPanelWindowWidth(a.panelAnimTo)
 			return false
 		}
-		a.panelW.Set(a.panelShownWidth())
+		a.setPanelWindowWidth(w)
 		return true
 	}
 	a.panelW.Set(w)
@@ -247,23 +272,9 @@ func (a *App) stepPanelSlide(f ui.Frame) bool {
 	return true
 }
 
-// afterPanelFrame resizes the window for the next frame once this one has been
-// painted: the next frame then lays out in the new room with the list already
-// filling it, so the wall keeps its width and nothing is painted short.
-func (a *App) afterPanelFrame() {
-	if a.panelResizePending {
-		a.panelResizePending = false
-		a.setPanelWindowWidth(a.panelAnimNext)
-	}
-	if a.panelAnimOn && a.panelAnimLanding {
-		a.landPanelSlide()
-	}
-}
-
-// landPanelSlide finishes a window-resizing slide after its final outer
-// width has been applied, releasing the wall and recording preferences.
+// landPanelSlide finishes a window-resizing slide once its final outer width
+// is applied, releasing the wall and recording preferences.
 func (a *App) landPanelSlide() {
-	a.panelAnimLanding = false
 	a.panelAnimOn = false
 	a.panelAnimResize = false
 	a.panelW.Set(a.panelAnimTo)
@@ -271,19 +282,6 @@ func (a *App) landPanelSlide() {
 		a.wallLock.Set(0)
 	}
 	a.savePrefs()
-}
-
-// panelShownWidth is the width the list fills in the room the frame has over
-// the wall it holds.
-func (a *App) panelShownWidth() float32 {
-	c := currentCtx()
-	if c == nil {
-		c = a.mainCtx
-	}
-	if c == nil {
-		return a.panelW.Peek()
-	}
-	return panelShownInRoom(c.Size().Peek().Width, a.panelAnimWall)
 }
 
 // panelShownInRoom is the list's layout width in a content room of room layout

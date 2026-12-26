@@ -942,21 +942,24 @@ func (a *App) toolbarRow() {
 			ui.Text(a.clock).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		})
 		// The trailing switch shows or hides the play list, which is always on the
-		// window's right.
-		shown := a.treeVisible.Peek()
-		listTip := T("wall.hidePlaylist")
-		if !shown {
-			listTip = T("wall.showPlaylist")
-		}
-		lbAttrs := []s.Attr{s.Height(26), s.Width(30), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(colors().wash))}
-		listInk := s.Palette.TextMuted
-		if shown {
-			listInk = s.Palette.Accent
-			lbAttrs = append(lbAttrs, s.Background(s.Palette.Accent.Alpha(0.10)))
-		}
-		lb := ui.ButtonBase().Style(lbAttrs...).Tooltip(listTip).Label(listTip)
-		lb.OnClick(a.toggleTreeVisible).Children(func() {
-			icon("list", 13, listInk)
+		// window's right. It follows treeVisible on its own, so toggling the list
+		// rebuilds this one button and not the wall's pictures.
+		ui.DynamicOn(a.treeVisible.Get, func(bool) {
+			shown := a.treeVisible.Peek()
+			listTip := T("wall.hidePlaylist")
+			if !shown {
+				listTip = T("wall.showPlaylist")
+			}
+			lbAttrs := []s.Attr{s.Height(26), s.Width(30), s.Align(s.Center), s.Justify(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(colors().wash))}
+			listInk := s.Palette.TextMuted
+			if shown {
+				listInk = s.Palette.Accent
+				lbAttrs = append(lbAttrs, s.Background(s.Palette.Accent.Alpha(0.10)))
+			}
+			lb := ui.ButtonBase().Style(lbAttrs...).Tooltip(listTip).Label(listTip)
+			lb.OnClick(a.toggleTreeVisible).Children(func() {
+				icon("list", 13, listInk)
+			})
 		})
 	}
 	ui.Row().Style(s.Height(36), s.Width(s.Fill), s.Padding(0, 10), s.Gap(2), s.Align(s.Center)).Children(tools)
