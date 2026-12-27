@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"time"
 
@@ -145,6 +146,10 @@ func (sw *segmentWriter) addSample(kind trackKind, s *fmp4.Sample, dts int64) bo
 	}
 	if t.seen {
 		if dur := dts - t.lastDTS; dur > 0 {
+			// A sample duration is a 32-bit field: a long gap (a paused stream,
+			// a seek in the source) must clamp at the maximum rather than wrap
+			// into a tiny duration that would break the fragment's timing.
+			u32 := sampleDuration(dur)
 			// A flushPart between two samples empties held: the previous
 			// sample already lives in the file and its duration was sealed
 			// there, so there is nothing left to patch. The gap still has to
@@ -154,13 +159,13 @@ func (sw *segmentWriter) addSample(kind trackKind, s *fmp4.Sample, dts int64) bo
 			if len(t.held) > 0 {
 				prev := t.held[len(t.held)-1].sample
 				if prev.Duration == 0 {
-					prev.Duration = uint32(dur)
+					prev.Duration = u32
 				}
 			}
 			if t == sw.video {
-				sw.lastDurV = uint32(dur)
+				sw.lastDurV = u32
 			} else {
-				sw.lastDurA = uint32(dur)
+				sw.lastDurA = u32
 			}
 		}
 	} else {
@@ -178,6 +183,22 @@ func (sw *segmentWriter) addSample(kind trackKind, s *fmp4.Sample, dts int64) bo
 	// once there, never here where s.Duration is still zero.
 	t.lastDTS = dts
 	return true
+}
+
+// sampleDuration converts a positive timestamp gap in track ticks into the
+// 32-bit MP4 sample duration, clamping at the field's maximum instead of
+// truncating the high bits.
+//
+// sampleDuration 把轨道时标下的正时间戳间隔换算成 32 位 MP4 样本时长；超过字段
+// 上限就钳到最大值，而不是截断高位。
+func sampleDuration(dur int64) uint32 {
+	if dur <= 0 {
+		return 0
+	}
+	if dur > math.MaxUint32 {
+		return math.MaxUint32
+	}
+	return uint32(dur)
 }
 
 // track returns the state of one kind, or nil when the stream has no such

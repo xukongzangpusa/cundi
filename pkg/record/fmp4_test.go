@@ -6,6 +6,7 @@
 package record
 
 import (
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -72,6 +73,42 @@ func TestSegmentWriterExpiresOnWrittenDuration(t *testing.T) {
 	}
 	if !sw.expired() {
 		t.Errorf("not expired: written=%d limit=%d", sw.video.written, limit)
+	}
+	if err := sw.close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestSampleDurationClamps checks a timestamp gap beyond the 32-bit sample
+// duration field: it must clamp at the maximum instead of wrapping to a small
+// bogus duration that would break the fragment's timing.
+func TestSampleDurationClamps(t *testing.T) {
+	if got := sampleDuration(-5); got != 0 {
+		t.Errorf("negative gap = %d, want 0", got)
+	}
+	if got := sampleDuration(1234); got != 1234 {
+		t.Errorf("small gap = %d, want 1234", got)
+	}
+	huge := int64(math.MaxUint32) + 12345
+	if got := sampleDuration(huge); got != math.MaxUint32 {
+		t.Errorf("huge gap = %d, want %d", got, uint32(math.MaxUint32))
+	}
+	// Through the writer: the previous sample and the track's last gap both
+	// clamp instead of truncating.
+	sw := testSegmentWriter(t)
+	first := &fmp4.Sample{Payload: []byte{1, 2, 3}}
+	if !sw.addSample(trackVideo, first, 0) {
+		t.Fatal("first sample rejected")
+	}
+	second := &fmp4.Sample{Payload: []byte{4, 5, 6}}
+	if !sw.addSample(trackVideo, second, huge) {
+		t.Fatal("second sample rejected")
+	}
+	if first.Duration != math.MaxUint32 {
+		t.Errorf("first sample duration = %d, want %d", first.Duration, uint32(math.MaxUint32))
+	}
+	if sw.lastDurV != math.MaxUint32 {
+		t.Errorf("lastDurV = %d, want %d", sw.lastDurV, uint32(math.MaxUint32))
 	}
 	if err := sw.close(); err != nil {
 		t.Fatal(err)
