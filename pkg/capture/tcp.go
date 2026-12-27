@@ -36,13 +36,19 @@ type tcpFlow struct {
 	segs  []tcpSeg
 }
 
-// reassembleTCP joins a flow's segments in sequence order. A gap is accepted by
-// appending what arrived next; a retransmission of bytes already joined is
-// dropped. gaps and dups feed the report.
+// reassembleTCP joins a flow's segments in sequence order. Segments may arrive
+// out of order in a capture, so they are sorted first (32-bit wrap aware); a
+// gap is accepted by appending what arrived next, and a retransmission of bytes
+// already joined is trimmed or dropped. gaps and dups feed the report.
 func reassembleTCP(flow *tcpFlow) (blob []byte, gaps, dups int, marks []wallMark) {
 	if len(flow.segs) == 0 {
 		return nil, 0, 0, nil
 	}
+	// Sequence numbers wrap at 32 bits; ordering by their signed difference
+	// puts the stream in capture order across the wrap.
+	sort.SliceStable(flow.segs, func(i, j int) bool {
+		return int32(flow.segs[i].seq-flow.segs[j].seq) < 0
+	})
 	total := 0
 	for _, s := range flow.segs {
 		total += len(s.data)
@@ -50,10 +56,18 @@ func reassembleTCP(flow *tcpFlow) (blob []byte, gaps, dups int, marks []wallMark
 	blob = make([]byte, 0, total)
 	next := flow.segs[0].seq
 	for _, s := range flow.segs {
+		data := s.data
 		rel := s.seq - next
 		if rel != 0 && rel >= 1<<31 {
-			dups++
-			continue
+			// Starts before the reader: a duplicate, or a retransmission that
+			// overlaps bytes already joined. Only the new tail is kept.
+			back := next - s.seq
+			if uint64(back) >= uint64(len(data)) {
+				dups++
+				continue
+			}
+			data = data[back:]
+			rel = 0
 		}
 		if rel != 0 {
 			gaps++
@@ -61,7 +75,7 @@ func reassembleTCP(flow *tcpFlow) (blob []byte, gaps, dups int, marks []wallMark
 		if s.hasWall {
 			marks = append(marks, wallMark{off: len(blob), wall: s.wall, hasWall: true})
 		}
-		blob = append(blob, s.data...)
+		blob = append(blob, data...)
 		next = s.seq + uint32(len(s.data))
 	}
 	return blob, gaps, dups, marks
