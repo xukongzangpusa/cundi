@@ -189,10 +189,20 @@ func (s *Stream) applyLowLatencyDemux(dict *astiav.Dictionary) {
 }
 
 // readSource hands the puller's bytes to FFmpeg. A read that ends with data and
-// io.EOF reports the data first; the next call returns the EOF.
+// an error reports the data first and the error on the next call: the AVIO
+// callback drops the byte count whenever the Go read returns both, so returning
+// them together would lose either the bytes or the error.
 func (s *Stream) readSource(b []byte) (int, error) {
+	if s.readErr != nil {
+		err := s.readErr
+		s.readErr = nil
+		return 0, err
+	}
 	n, err := s.input.Read(b)
 	if n > 0 {
+		if err != nil {
+			s.readErr = err
+		}
 		return n, nil
 	}
 	if err == nil {

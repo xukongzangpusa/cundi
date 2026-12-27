@@ -221,6 +221,44 @@ func TestOpenSurvivesResolutionAndAudioRateChange(t *testing.T) {
 	}
 }
 
+// TestReadSourceKeepsErrorAfterData: a reader may return bytes and an error in
+// the same call. The AVIO callback drops the bytes when the Go read reports an
+// error, so readSource must hand over the bytes first and surface the error on
+// the next call instead of swallowing it.
+func TestReadSourceKeepsErrorAfterData(t *testing.T) {
+	boom := errors.New("boom")
+	s := &Stream{input: &dataErrReader{data: []byte("abc"), err: boom}}
+	buf := make([]byte, 8)
+	n, err := s.readSource(buf)
+	if n != 3 || err != nil || string(buf[:n]) != "abc" {
+		t.Fatalf("first read = %d, %v, %q; want 3, nil, abc", n, err, buf[:n])
+	}
+	n, err = s.readSource(buf)
+	if n != 0 || !errors.Is(err, boom) {
+		t.Fatalf("second read = %d, %v; want 0, boom", n, err)
+	}
+	// The held error is delivered once; a later read asks the reader again.
+	if _, err = s.readSource(buf); !errors.Is(err, io.EOF) {
+		t.Fatalf("third read err = %v, want EOF", err)
+	}
+}
+
+type dataErrReader struct {
+	data []byte
+	err  error
+	done bool
+}
+
+func (r *dataErrReader) Read(b []byte) (int, error) {
+	if r.done {
+		return 0, io.EOF
+	}
+	r.done = true
+	return copy(b, r.data), r.err
+}
+
+func (r *dataErrReader) Close() error { return nil }
+
 type eofReader struct{}
 
 func (eofReader) Read([]byte) (int, error) { return 0, io.EOF }

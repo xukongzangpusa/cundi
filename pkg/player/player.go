@@ -160,6 +160,10 @@ type Stream struct {
 	url     string
 	format  string
 	input   io.ReadCloser
+	// readErr holds an error that came back alongside bytes from input.Read.
+	// go-astiav's AVIO callback drops the byte count when a read reports both
+	// data and an error, so readSource keeps the error for the next call.
+	readErr error
 	timeout time.Duration
 	// maxHeight is read by the decoder goroutine and written by the main thread
 	// when the grid resizes, so it is atomic rather than a plain int.
