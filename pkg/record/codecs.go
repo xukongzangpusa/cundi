@@ -177,6 +177,9 @@ func h264Params(extra []byte, fallback func() ([]byte, error)) (sps, pps []byte,
 			var au h264.AnnexB
 			if err = au.Unmarshal(extra); err == nil {
 				for _, nalu := range au {
+					if len(nalu) == 0 {
+						continue
+					}
 					switch nalu[0] & 0x1F {
 					case 7:
 						sps = nalu
