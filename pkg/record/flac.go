@@ -35,21 +35,42 @@ func flacStreamInfo(rate uint32, channels, depth uint8) *flac.StreamInfo {
 	}
 }
 
+// flacMaxBlockSize is the most samples one FLAC frame may declare: the header
+// stores blocksize-1 in 16 bits.
+//
+// flacMaxBlockSize 是单个 FLAC 帧能声明的最大样本数：帧头用 16 位存块大小减一。
+const flacMaxBlockSize = 65536
+
 // flacEncodeFrame packs one packet's interleaved PCM samples into a FLAC
 // frame holding a single verbatim subframe: the samples are copied byte for
 // byte, so what is recorded is bit-identical to what the stream carried. The
 // frame is self-contained — header, subframe and both CRCs — and becomes one
-// fMP4 sample.
+// fMP4 sample. It returns nil for an empty packet: a FLAC frame cannot declare
+// zero samples, so the caller drops the sample instead of writing a bogus one.
 //
 // flacEncodeFrame 把一个包的交错 PCM 样本打包成一个 FLAC 帧：单一 verbatim
 // 子帧，样本逐字节复制，录下来的与流里带的位级一致。帧自包含——头、子帧、两个
-// CRC——成为一个 fMP4 样本。头部声明的块大小按每声道计，样本数要除掉声道数。
+// CRC——成为一个 fMP4 样本。空包返回 nil：FLAC 帧不能声明零样本，调用者丢弃该
+// 样本而不是写一个非法帧。头部声明的块大小按每声道计，样本数要除掉声道数。
 func flacEncodeFrame(pcm []byte, rate uint32, channels, depth uint8, sampleNum uint64) []byte {
 	if channels == 0 {
 		channels = 1
 	}
-	samples := len(pcm) / int(bytesPerSample(depth)) / int(channels)
-	buf := make([]byte, 0, samples*int(depth)/8+64)
+	bps := bytesPerSample(depth)
+	samples := len(pcm) / bps / int(channels)
+	if samples == 0 {
+		return nil
+	}
+	if samples > flacMaxBlockSize {
+		// The header stores blocksize-1 in 16 bits, so a longer packet must be
+		// cut at the maximum: writing the low 16 bits would declare a shorter
+		// block than the subframe carries and corrupt every following byte of
+		// the frame. A single RTP/PCM packet is nowhere near this long (65536
+		// samples is over eight seconds at 8 kHz).
+		samples = flacMaxBlockSize
+		pcm = pcm[:samples*bps*int(channels)]
+	}
+	buf := make([]byte, 0, len(pcm)+64)
 
 	rateCode := flacRateCode(rate)
 	buf = append(buf, 0xFF, 0xF9) // sync + variable blocking strategy

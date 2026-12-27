@@ -420,6 +420,11 @@ func (r *Recorder) handlePacket(p recEvent) {
 	}
 	r.mu.Lock()
 	if r.w != nil && r.werr == nil {
+		if sample == nil {
+			r.mu.Unlock()
+			p.pkt.Free()
+			return
+		}
 		// A file whose video track has no sample yet starts at the first
 		// keyframe: earlier P-frames decode nothing (no reference pictures), so
 		// they are dropped instead of writing a file that opens with garbage.
@@ -811,6 +816,11 @@ func (r *Recorder) audioSample(pkt *astiav.Packet) (*fmp4.Sample, int64, error) 
 		r.flacNum += uint64(len(raw) / int(bytesPerSample(r.audioInit.flacDepth)) / int(r.audioInit.flacCh))
 	default:
 		return nil, 0, fmt.Errorf("record: unsupported audio codec %s", r.audioP.codecID)
+	}
+	if len(payload) == 0 {
+		// An empty packet (or one whose PCM holds no whole sample) cannot make
+		// an audio sample; skip it instead of writing an empty one.
+		return nil, 0, nil
 	}
 	dts := ticks(pkt.Dts(), int64(r.audioInit.init.TimeScale), r.audioTB)
 	if dts < 0 {

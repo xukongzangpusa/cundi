@@ -104,6 +104,36 @@ func decodeFLACSampleNumber(b []byte) (uint64, int) {
 	return v, n
 }
 
+// TestFLACEncodeFrameBounds checks the frame header's blocksize limits: an
+// empty packet yields no frame (blocksize-1 would wrap to 0xFF), and a packet
+// over 65536 samples is cut to the 16-bit maximum instead of truncating the
+// field into a size that disagrees with the subframe.
+func TestFLACEncodeFrameBounds(t *testing.T) {
+	if frame := flacEncodeFrame(nil, 8000, 1, 16, 0); frame != nil {
+		t.Fatalf("empty packet encoded to % x, want nil", frame)
+	}
+	if frame := flacEncodeFrame([]byte{1}, 8000, 1, 16, 0); frame != nil {
+		t.Fatalf("partial sample encoded to % x, want nil", frame)
+	}
+	// 65537 mono 16-bit samples: one more than the header can declare.
+	pcm := bytes.Repeat([]byte{0x12, 0x34}, flacMaxBlockSize+1)
+	frame := flacEncodeFrame(pcm, 48000, 1, 16, 0)
+	if len(frame) == 0 {
+		t.Fatal("oversized packet produced no frame")
+	}
+	if code := frame[2] >> 4; code != 0x7 {
+		t.Fatalf("blocksize code = %#x, want 0x7", code)
+	}
+	if got := uint16(frame[5])<<8 | uint16(frame[6]); got != flacMaxBlockSize-1 {
+		t.Fatalf("blocksize-1 = %d, want %d", got, flacMaxBlockSize-1)
+	}
+	// sync(2) + flags(1) + code/depth(1) + sample number(1) + blocksize(2) +
+	// crc8(1) + subframe header(1) + 65536*2 sample bytes + crc16(2).
+	if want := 11 + flacMaxBlockSize*2; len(frame) != want {
+		t.Fatalf("frame length = %d, want %d", len(frame), want)
+	}
+}
+
 // TestFLACEncodeFrameRateEscape checks a rate the four-bit header field cannot
 // express. The 16-bit Hz value must follow the blocksize byte, before CRC-8.
 func TestFLACEncodeFrameRateEscape(t *testing.T) {
