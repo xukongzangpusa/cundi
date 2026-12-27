@@ -115,6 +115,68 @@ func TestSourceDuplicateIsAllowed(t *testing.T) {
 	}
 }
 
+// A live row with the same address wins over a tombstone: a lookup that needs
+// one answer must not hand back a row the operator cannot see.
+func TestSourceOccupantPrefersLiveRow(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	dao := NewSourceDAO(db)
+	gone := &MediaSource{Name: "已删", URL: "http://node/a.flv", Kind: "http_flv"}
+	if err := dao.Create(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	live := &MediaSource{Name: "在库", URL: "http://node/a.flv", Kind: "http_flv"}
+	if err := dao.Create(ctx, live); err != nil {
+		t.Fatal(err)
+	}
+	if err := dao.Delete(ctx, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	occ, err := dao.Occupant(ctx, live.URL, "")
+	if err != nil {
+		t.Fatalf("Occupant() = %v", err)
+	}
+	if occ.ID != live.ID {
+		t.Fatalf("Occupant() = %q (deleted=%v), want the live row %q", occ.Name, occ.DeletedAt.Valid, live.Name)
+	}
+}
+
+// Reviving a tombstone starts the row unplayed, so its old time cannot put it
+// at the top of 最近打开.
+func TestSourceReviveClearsLastPlayed(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	dao := NewSourceDAO(db)
+	s := &MediaSource{Name: "旧", URL: "http://node/b.flv", Kind: "http_flv"}
+	if err := dao.Create(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := dao.TouchPlayed(ctx, s.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := dao.Delete(ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	revived := &MediaSource{Name: "新", URL: "http://node/b.flv", Kind: "http_flv"}
+	if err := dao.Create(ctx, revived); err != nil {
+		t.Fatalf("Create() revive = %v", err)
+	}
+	got, err := dao.Get(ctx, revived.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.LastPlayed.IsZero() {
+		t.Fatalf("revived last_played = %v, want zero", got.LastPlayed)
+	}
+	recent, err := dao.List(ctx, SourceQuery{RecentLimit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recent) != 0 {
+		t.Fatalf("recent = %d rows, want none before it plays again", len(recent))
+	}
+}
+
 // TestSourceSoftDeleteAndRevive: a deleted source disappears from lists, comes
 // back with Restore, and re-adding its address revives the same row instead of
 // leaving a second tombstone behind.

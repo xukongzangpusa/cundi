@@ -113,16 +113,24 @@ func (d *SourceDAO) Get(ctx context.Context, id string) (MediaSource, error) {
 	return s, nil
 }
 
-// Occupant names the source that already owns this address, live or deleted.
+// Occupant names the source that already owns this address, live or deleted. A
+// live row wins over a tombstone: the operator keeps the row they can see.
 func (d *SourceDAO) Occupant(ctx context.Context, rawURL, localPath string) (MediaSource, error) {
 	key := SourceKey(rawURL, localPath)
 	if key == "" {
 		return MediaSource{}, ErrNotFound
 	}
 	var s MediaSource
-	res := d.db.WithContext(ctx).Unscoped().Where("url_key = ?", key).Limit(1).Find(&s)
+	res := d.db.WithContext(ctx).Where("url_key = ?", key).Limit(1).Find(&s)
 	if res.Error != nil {
 		return MediaSource{}, fmt.Errorf("data: read source by key: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		res = d.db.WithContext(ctx).Unscoped().
+			Where("url_key = ? AND deleted_at IS NOT NULL", key).Limit(1).Find(&s)
+		if res.Error != nil {
+			return MediaSource{}, fmt.Errorf("data: read deleted source by key: %w", res.Error)
+		}
 	}
 	if res.RowsAffected == 0 {
 		return MediaSource{}, ErrNotFound
@@ -153,14 +161,17 @@ func (d *SourceDAO) Create(ctx context.Context, s *MediaSource) error {
 		return translate(d.db.WithContext(ctx).Create(s).Error)
 	}
 	s.ID = tombstone.ID
+	// The revived row starts unplayed: its old last_played would otherwise put
+	// it at the top of 最近打开 with a time from before it was deleted.
 	return translate(d.db.WithContext(ctx).Unscoped().Model(&MediaSource{}).Where("id = ?", tombstone.ID).
 		Updates(map[string]any{
-			"deleted_at": nil,
-			"name":       s.Name,
-			"url":        s.URL,
-			"url_key":    key,
-			"kind":       s.Kind,
-			"local_path": s.LocalPath,
+			"deleted_at":  nil,
+			"name":        s.Name,
+			"url":         s.URL,
+			"url_key":     key,
+			"kind":        s.Kind,
+			"local_path":  s.LocalPath,
+			"last_played": time.Time{},
 		}).Error)
 }
 
