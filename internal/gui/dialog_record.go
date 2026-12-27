@@ -67,13 +67,16 @@ func (a *App) applyRecordDirDialog() {
 //
 // pickRecordDir 在主线程外打开系统文件夹选择（对话框会阻塞），并用答案填字段。
 func (a *App) pickRecordDir() {
+	// Build the options on the main thread: a.win and the translated title
+	// belong to the main thread and must not be read from the dialog goroutine.
+	opts := mygo.OpenDialogOptions{
+		Parent:    a.win,
+		Title:     T("dialog.chooseFolder"),
+		Directory: true,
+	}
 	go func() {
 		defer crash.Recover("gui.pickRecordDir")
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent:    a.win,
-			Title:     T("dialog.chooseFolder"),
-			Directory: true,
-		})
+		paths, err := mygo.Dialog.Open(opts)
 		if err != nil {
 			a.post(func() { a.toast(T("err.fileDialog") + err.Error()) })
 			return

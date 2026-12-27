@@ -84,22 +84,24 @@ func (a *App) closeImport() {
 // pickImportFiles opens the system dialog off the main thread, because the file
 // dialog blocks until the operator answers.
 func (a *App) pickImportFiles(folder bool) {
+	// Build the options on the main thread: a.win and the translated strings
+	// belong to the main thread and must not be read from the dialog goroutine.
+	opts := mygo.OpenDialogOptions{
+		Parent: a.win,
+		Title:  T("dlg.chooseVideoFiles"),
+		Filters: []mygo.FileFilter{
+			importVideoFilter(),
+			{Name: T("dlg.allFiles"), Extensions: []string{"*"}},
+		},
+		Multiple: true,
+	}
+	if folder {
+		opts.Title = T("dlg.chooseVideoFolder")
+		opts.Directory = true
+		opts.Multiple = false
+	}
 	go func() {
 		defer crash.Recover("gui.pickImportFiles")
-		opts := mygo.OpenDialogOptions{
-			Parent: a.win,
-			Title:  T("dlg.chooseVideoFiles"),
-			Filters: []mygo.FileFilter{
-				importVideoFilter(),
-				{Name: T("dlg.allFiles"), Extensions: []string{"*"}},
-			},
-			Multiple: true,
-		}
-		if folder {
-			opts.Title = T("dlg.chooseVideoFolder")
-			opts.Directory = true
-			opts.Multiple = false
-		}
 		paths, err := mygo.Dialog.Open(opts)
 		if err != nil {
 			a.post(func() { a.toast(T("err.fileDialog") + err.Error()) })
@@ -144,17 +146,20 @@ func collectVideoFiles(dir string) []string {
 // on disk to a picture. The first choice plays in the selected window and every
 // choice joins the library, exactly like dropping them there.
 func (a *App) openLocalFiles() {
+	// Build the options on the main thread: a.win and the translated strings
+	// belong to the main thread and must not be read from the dialog goroutine.
+	opts := mygo.OpenDialogOptions{
+		Parent: a.win,
+		Title:  T("import.openLocal"),
+		Filters: []mygo.FileFilter{
+			importVideoFilter(),
+			{Name: T("dlg.allFiles"), Extensions: []string{"*"}},
+		},
+		Multiple: true,
+	}
 	go func() {
 		defer crash.Recover("gui.openLocalFiles")
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent: a.win,
-			Title:  T("import.openLocal"),
-			Filters: []mygo.FileFilter{
-				importVideoFilter(),
-				{Name: T("dlg.allFiles"), Extensions: []string{"*"}},
-			},
-			Multiple: true,
-		})
+		paths, err := mygo.Dialog.Open(opts)
 		if err != nil {
 			a.post(func() { a.toast(T("err.fileDialog") + err.Error()) })
 			return
