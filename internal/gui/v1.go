@@ -60,7 +60,7 @@ func (a *App) initReactive() {
 	a.rev.transport = ui.NewSignal(0)
 	a.rev.dialog = ui.NewSignal(0)
 	a.rev.events = ui.NewSignal(0)
-	a.timers = map[string]time.Time{}
+	a.timers = map[string]pendingTimer{}
 	a.binds = map[any]any{}
 	a.scrolls = map[string]*ui.ScrollState{}
 	a.dialogSigs = map[string]*ui.Signal[bool]{}
@@ -184,6 +184,24 @@ func (a *App) afterLatest(key string, d time.Duration, fn func()) {
 	a.scheduleAfter(key, d, true, fn)
 }
 
+// pendingTimer is one named timer scheduled through after/afterLatest: its
+// deadline and the MyGo function that removes it from the engine.
+type pendingTimer struct {
+	at     time.Time
+	cancel func()
+}
+
+// cancelTimer drops the named timer and cancels it in the engine, so a cleared
+// deadline (a dismissed toast) does not leave a wake-up behind.
+func (a *App) cancelTimer(key string) {
+	if t, ok := a.timers[key]; ok {
+		if t.cancel != nil {
+			t.cancel()
+		}
+		delete(a.timers, key)
+	}
+}
+
 func (a *App) scheduleAfter(key string, d time.Duration, latest bool, fn func()) {
 	if d < 0 {
 		d = 0
@@ -198,25 +216,31 @@ func (a *App) scheduleAfter(key string, d time.Duration, latest bool, fn func())
 		return
 	}
 	if a.timers == nil {
-		a.timers = map[string]time.Time{}
+		a.timers = map[string]pendingTimer{}
 	}
 	at := c.Now().Add(d)
 	if prev, ok := a.timers[key]; ok {
-		if at.Equal(prev) {
+		if at.Equal(prev.at) {
 			return
 		}
-		if !latest && at.After(prev) {
+		if !latest && at.After(prev.at) {
 			return
+		}
+		// The deadline moved earlier (or later with afterLatest): cancel the
+		// timer already registered with MyGo so repeated 16ms requests never
+		// accumulate stale timers that fire only to do nothing.
+		if prev.cancel != nil {
+			prev.cancel()
 		}
 	}
-	a.timers[key] = at
-	c.After(d, func() {
-		if cur, ok := a.timers[key]; !ok || !cur.Equal(at) {
+	cancel := c.After(d, func() {
+		if cur, ok := a.timers[key]; !ok || !cur.at.Equal(at) {
 			return
 		}
 		delete(a.timers, key)
 		fn()
 	})
+	a.timers[key] = pendingTimer{at: at, cancel: cancel}
 }
 
 // textInput is ui.TextInputBase bound to a plain string field: the input is

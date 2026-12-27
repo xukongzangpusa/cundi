@@ -393,9 +393,10 @@ type App struct {
 		dialog    *ui.Signal[int]
 		events    *ui.Signal[int]
 	}
-	// timers holds each named timer's deadline, so scheduling one twice keeps
-	// only the latest.
-	timers map[string]time.Time
+	// timers holds each named timer's deadline and its MyGo cancel function, so
+	// scheduling one twice replaces the previous timer instead of piling stale
+	// ones up in the engine.
+	timers map[string]pendingTimer
 	// mainCtx is the main window's context, captured as its view is made.
 	mainCtx *ui.Context
 	// rowClickKey and rowClickAt remember the last list row released, so a

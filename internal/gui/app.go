@@ -428,7 +428,7 @@ func (a *App) clearToast() {
 	a.toastFn = nil
 	a.toastText.Set("")
 	a.toastUntil = time.Time{}
-	delete(a.timers, "toast")
+	a.cancelTimer("toast")
 }
 
 // armToastClear schedules the pill's disappearance for when its time is up. A

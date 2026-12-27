@@ -18,6 +18,24 @@ import (
 	"github.com/xukongzangpusa/cundi/pkg/conf"
 )
 
+// TestCancelTimerDropsPendingEntry: cancelling a named timer removes it from
+// the table and calls the MyGo cancel, so a cleared deadline (a dismissed
+// toast) does not leave a wake-up behind.
+func TestCancelTimerDropsPendingEntry(t *testing.T) {
+	a := &App{timers: map[string]pendingTimer{}}
+	cancelled := false
+	a.timers["toast"] = pendingTimer{at: time.Now(), cancel: func() { cancelled = true }}
+	a.cancelTimer("toast")
+	if !cancelled {
+		t.Fatal("cancelTimer did not cancel the MyGo timer")
+	}
+	if _, ok := a.timers["toast"]; ok {
+		t.Fatal("cancelTimer left the entry in the table")
+	}
+	// Cancelling a key that is not pending is a no-op.
+	a.cancelTimer("toast")
+}
+
 // TestFadeTakesAQuarterSecond: the control bar's fade is measured on the clock,
 // so it lasts the reference player's 250 ms at any refresh rate, and reversing
 // midway starts from the opacity already reached instead of jumping.
