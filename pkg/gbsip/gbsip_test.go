@@ -11,6 +11,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestURLRoundTrip(t *testing.T) {
@@ -302,5 +303,34 @@ func TestLocalIPv4sSkipsLoopback(t *testing.T) {
 		if parsed == nil || parsed.IsLoopback() {
 			t.Fatalf("LocalIPv4s returned %q", ip)
 		}
+	}
+}
+
+// Close must release the media socket at once: a reconnect binds the same
+// receive port, and the pump's idle deadline would otherwise hold it for ten
+// seconds.
+func TestCloseReleasesMediaPort(t *testing.T) {
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := conn.LocalAddr().(*net.UDPAddr)
+	pr, pw := io.Pipe()
+	s := &Session{media: conn, pr: pr, pw: pw}
+	go s.pumpUDP(conn)
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		again, err := net.ListenUDP("udp4", addr)
+		if err == nil {
+			_ = again.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("media port still bound after Close: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

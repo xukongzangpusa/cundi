@@ -236,8 +236,12 @@ type Session struct {
 	cseq     int
 
 	mediaPort int
-	pr        *io.PipeReader
-	pw        *io.PipeWriter
+	// media is the receive socket (UDP conn or TCP listener) the pump owns;
+	// Close closes it too, so a stopped session releases the port at once
+	// instead of holding it until the pump's read deadline expires.
+	media io.Closer
+	pr    *io.PipeReader
+	pw    *io.PipeWriter
 
 	once   sync.Once
 	mu     sync.Mutex
@@ -314,8 +318,10 @@ func Open(ctx context.Context, cfg Config, timeout time.Duration) (*Session, err
 	pr, pw := io.Pipe()
 	s.pr, s.pw = pr, pw
 	if udpMedia != nil {
+		s.media = udpMedia
 		go s.pumpUDP(udpMedia)
 	} else {
+		s.media = tcpMedia
 		go s.pumpTCP(tcpMedia, timeout)
 	}
 	go s.watchSIP()
@@ -343,9 +349,20 @@ func (s *Session) Close() error {
 	s.mu.Unlock()
 
 	s.bye()
-	_ = s.sip.Close()
+	if s.sip != nil {
+		_ = s.sip.Close()
+	}
+	s.closeMedia()
 	_ = s.pr.CloseWithError(ErrClosed)
 	return nil
+}
+
+// closeMedia closes the receive socket so its pump unblocks and the port is
+// free for a reconnect. Closing an already closed socket is harmless.
+func (s *Session) closeMedia() {
+	if s.media != nil {
+		_ = s.media.Close()
+	}
 }
 
 func (s *Session) isClosed() bool {
@@ -549,6 +566,7 @@ func (s *Session) watchSIP() {
 		if method, ok := parseRequestMethod(msg); ok && method == "BYE" && from != nil {
 			_, _ = s.sip.WriteToUDP(buildOK(msg), from)
 			s.finish(io.EOF)
+			s.closeMedia()
 			return
 		}
 	}
