@@ -1111,7 +1111,9 @@ func (a *App) setPlayerSplit(next int) {
 		st.active = 0
 	}
 	if st.audioFocus >= next {
-		st.audioFocus = -1
+		// The sound outlet sat on a slot that no longer exists: hand it to the
+		// surviving selection instead of leaving the wall silent.
+		st.audioFocus = st.active
 	}
 	a.syncVideoHeight()
 	a.playerFocusAudio()
