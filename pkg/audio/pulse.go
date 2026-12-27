@@ -77,8 +77,13 @@ func cstr(s string) *byte {
 
 // Device is a PulseAudio simple handle playing 48 kHz 16-bit stereo.
 type Device struct {
-	mu    sync.Mutex
-	cond  *sync.Cond
+	mu   sync.Mutex
+	cond *sync.Cond
+	// sMu guards the PulseAudio handle's lifetime only: Buffered reads the
+	// handle under its read lock while releasePulse frees it under the write
+	// lock. It is separate from mu so a latency query that blocks behind the
+	// pump's write never holds mu and stalls WritePCM, Close or a volume change.
+	sMu   sync.RWMutex
 	queue []byte
 	s     uintptr
 	// buf is the one write chunk the pump hands to the server, pinned because
@@ -198,17 +203,21 @@ func (d *Device) SetDropWhenFull(drop bool) {
 
 func (d *Device) Buffered() time.Duration {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	n := len(d.queue) + d.inflight
-	if d.s != 0 {
-		var code int32
-		// The simple API serialises its calls internally, so reading the latency
-		// while the pump writes is safe. The lock is held so Close cannot free
-		// the handle between reading it and this call.
-		if us := paSimpleGetLatency(d.s, &code); code == 0 {
+	d.mu.Unlock()
+	// The simple API serialises its calls internally, so this latency query can
+	// wait for the pump's in-flight write to return. It runs outside mu for
+	// that reason; sMu only keeps the handle from being freed underneath it
+	// (releasePulse frees the handle after the pump stops).
+	d.sMu.RLock()
+	s := d.s
+	var code int32
+	if s != 0 {
+		if us := paSimpleGetLatency(s, &code); code == 0 {
 			n += int(us) * sampleRate * bytesFrame / 1_000_000
 		}
 	}
+	d.sMu.RUnlock()
 	return time.Duration(n/bytesFrame) * time.Second / sampleRate
 }
 
@@ -264,10 +273,12 @@ func (d *Device) Flush() {
 	defer d.mu.Unlock()
 	d.queue = nil
 	d.cond.Broadcast()
+	d.sMu.RLock()
 	if d.s != 0 {
 		var code int32
 		paSimpleFlush(d.s, &code)
 	}
+	d.sMu.RUnlock()
 }
 
 // Close waits for the pump, which alone releases the PulseAudio handle.
@@ -351,10 +362,10 @@ func (d *Device) pump() {
 
 // The pump releases the handle after writes stop.
 func (d *Device) releasePulse() {
-	d.mu.Lock()
+	d.sMu.Lock()
 	s := d.s
 	d.s = 0
-	d.mu.Unlock()
+	d.sMu.Unlock()
 	if s == 0 {
 		return
 	}
