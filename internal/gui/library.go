@@ -594,6 +594,11 @@ func (a *App) bindCellSource(i int, src data.MediaSource) {
 	// The snapshot belongs to the stream that just stopped; a new source must
 	// not inherit its picture.
 	cell.snap = nil
+	// A new row starts with its own captions, not the previous source's.
+	a.resetCellSubtitle(cell)
+	if a.subtitleOpen && a.subtitleCell == i {
+		a.closeSubtitleDialog()
+	}
 	if a.autoPlay {
 		a.playPlayerCell(i)
 	}
@@ -607,6 +612,10 @@ func (a *App) unbindCellSource(i int) {
 	cell.addr = ""
 	cell.local = false
 	cell.snap = nil
+	a.resetCellSubtitle(cell)
+	if a.subtitleOpen && a.subtitleCell == i {
+		a.closeSubtitleDialog()
+	}
 }
 
 // releaseSourceFromWall unbinds the cells showing a source that just left the

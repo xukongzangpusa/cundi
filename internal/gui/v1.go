@@ -404,9 +404,17 @@ func (a *App) cellMenuSig(i int) *ui.Signal[bool] {
 // openCellMenu opens the context menu on cell i at p, closing any other.
 func (a *App) openCellMenu(i int, p ui.Point) {
 	st := &a.playerPage
+	// The 字幕 sub-menu lists the candidates beside the cell's video: make sure
+	// they belong to the file the cell holds before the rows are built.
+	if i >= 0 && i < st.split && st.cells[i].local {
+		if a.subtitlePrepare(&st.cells[i]) {
+			a.updateCellSubtitle(&st.cells[i])
+		}
+	}
 	st.cellMenuFor = i
 	st.cellMenuX, st.cellMenuY = p.X, p.Y
 	a.cellMenuPos.Set(p)
+	a.closeSubMenuFlyout()
 	for j, sig := range a.cellMenuSigs {
 		if j != i {
 			sig.Set(false)
@@ -421,6 +429,7 @@ func (a *App) closeCellMenu() {
 		sig.Set(false)
 	}
 	a.playerPage.cellMenuFor = -1
+	a.closeSubMenuFlyout()
 }
 
 // armClock ticks the toolbar clock signal once a second without rebuilding the

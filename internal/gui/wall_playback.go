@@ -84,6 +84,13 @@ func (a *App) playPlayerCell(i int) {
 	cell.audio = wantAudio
 	cell.proto = proto
 	cell.local = local
+	// A different file starts with its own captions (or none); replaying the
+	// same file keeps the operator's pick.
+	if local && a.subtitlePrepare(cell) {
+		a.updateCellSubtitle(cell)
+	} else {
+		a.resetCellSubtitle(cell)
+	}
 	// An explicit play starts the attempts over; a reconnect keeps counting.
 	cell.attempt = 0
 	// A local file picks up where it stopped, so a film survives a restart. A
@@ -313,6 +320,9 @@ func (a *App) openPlayerCell(i int) {
 			cell.startAt = s.StartOffset()
 			cell.playAddr = raw
 			cell.seekSet, cell.seekDrag = false, false
+			// The picture is playing now: publish the cue at the starting
+			// position, whether the file resumed or started over.
+			a.attachSubtitle(cell)
 			if local && cell.startAt > 0 {
 				a.toast(fmt.Sprintf(T("msg.resuming"), a.cellName(i), mediaClock(cell.startAt)))
 			}
@@ -448,6 +458,8 @@ func (a *App) releasePlayerCell(cell *playerCell) {
 	}
 	vp, s, sink := cell.video, cell.stream, cell.sink
 	cell.video, cell.stream, cell.sink = nil, nil, nil
+	// The cue goes with the picture; the chosen subtitle stays for the next open.
+	a.clearSubtitleView(cell)
 	if vp == nil && s == nil && sink == nil {
 		return
 	}
@@ -515,6 +527,10 @@ func (a *App) clearPlayerCell(i int) {
 	cell.sourceID, cell.sourceName, cell.sourceAddr = "", "", ""
 	cell.local = false
 	cell.audio = false
+	a.resetCellSubtitle(cell)
+	if a.subtitleOpen && a.subtitleCell == i {
+		a.closeSubtitleDialog()
+	}
 	a.persistWallSlots()
 	a.playerChanged()
 	a.touchLib()
@@ -739,9 +755,14 @@ func (a *App) playWatchTick(c *ui.Context) {
 			active = true
 			if err := ui.Untrack(cell.video.Err); err != nil {
 				a.playerCellFailed(i, err)
+				continue
 			} else if ui.Untrack(cell.video.Ended) {
 				a.playerCellFailed(i, errStreamEnded)
+				continue
 			}
+			// The subtitle cue follows the picture on the same pass; it repaints
+			// only when the cue, its size or its placement changed.
+			a.updateCellSubtitle(cell)
 		}
 		a.watchTicks++
 		if active || a.playerDecoding(-1) > 0 {
@@ -943,6 +964,8 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 			if wasPaused {
 				vp.Pause()
 			}
+			// The new stream starts at the seek target: repaint the cue there.
+			a.attachSubtitle(cell)
 			// Retire the old chain only now that the new one shows a picture.
 			// VideoPlayer.Close must run on the main thread (see
 			// releasePlayerCell): a seek that closes the old decoder off-thread
@@ -1050,6 +1073,9 @@ func (a *App) setPlayerSplit(next int) {
 	if next == old {
 		return
 	}
+	// The caption picker belongs to a window index that may move or vanish with
+	// the resize; closing it is the honest answer.
+	a.closeSubtitleDialog()
 	// The inspectors follow a slot that still exists after the resize.
 	if a.streamInfo.cell >= next {
 		a.streamInfo.cell = next - 1

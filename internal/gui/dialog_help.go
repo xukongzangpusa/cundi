@@ -49,6 +49,9 @@ func (a *App) renderStaticDialogs() {
 	if a.themeOpen {
 		a.themePickerView()
 	}
+	if a.subtitleOpen {
+		a.subtitleDialogView()
+	}
 }
 
 func (a *App) helpView() {

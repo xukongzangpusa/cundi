@@ -24,6 +24,7 @@ import (
 	"github.com/xukongzangpusa/cundi/pkg/player"
 	"github.com/xukongzangpusa/cundi/pkg/pull"
 	"github.com/xukongzangpusa/cundi/pkg/record"
+	"github.com/xukongzangpusa/cundi/pkg/subtitle"
 )
 
 // chromeFadeFor is the reference player's fade: the control bar and the picked
@@ -191,6 +192,17 @@ type App struct {
 	// playing files' positions were last written.
 	positions   map[string]float64
 	positionsAt time.Time
+	// subtitles remembers each local video's caption choice, keyed the same
+	// way: the file picked (empty for the automatic pick), whether captions were
+	// turned off, the delay and the text size. Like a film's place it is kept
+	// while 记住布局与外观 is off.
+	subtitles map[string]subPref
+	// subtitleAuto is 自动加载字幕: a local video opens with the best caption
+	// file beside it, unless captions were turned off for that file.
+	subtitleAuto bool
+	// subtitleOpen and subtitleCell drive the caption picker dialog.
+	subtitleOpen bool
+	subtitleCell int
 	// seekSeconds is how far the transport's buttons and the arrow keys move a
 	// local file; zero means the 5 s default.
 	seekSeconds int
@@ -538,6 +550,25 @@ type playerCell struct {
 	// logs is this window's ring buffer of what its stream did, shown by the
 	// stream information dialog; it holds real state changes, not mock lines.
 	logs []cellLog
+	// Subtitle state: the local video it belongs to (subVideo), the parsed
+	// track being shown (sub, from subPath), whether captions were turned off,
+	// the candidates found beside the video, and the operator's delay and text
+	// size. It survives stop/replay and a seek; taking another file or clearing
+	// the cell drops it. subView is the overlay's last published value and
+	// subSig the signal that repaints it.
+	subVideo string
+	sub      *subtitle.Track
+	subPath  string
+	subOff   bool
+	subCands []subtitle.Candidate
+	subDelay time.Duration
+	subSize  int
+	subView  subView
+	subSig   *ui.Signal[subView]
+	// viewW and viewH are the cell's laid-out size in DIPs, read after a frame
+	// so the subtitle overlay can sit at the foot of the picture inside its
+	// letterbox.
+	viewW, viewH float32
 }
 
 // playerState is the wall: a 1..64 split grid, one independent pull per cell, and

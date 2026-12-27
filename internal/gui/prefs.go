@@ -45,6 +45,12 @@ type prefsDoc struct {
 	// lowercased path. It is kept whether or not the layout is remembered: a
 	// film's place is not part of the view.
 	Positions map[string]float64 `json:"positions"`
+	// SubtitleAuto is 自动加载字幕; nil stores the default, which is on.
+	SubtitleAuto *bool `json:"subtitleAuto,omitempty"`
+	// Subtitles remembers each local video's caption choice, delay and text
+	// size, keyed like Positions. It is kept whether or not the layout is
+	// remembered, like a film's place.
+	Subtitles map[string]subPref `json:"subtitles,omitempty"`
 	// SeekStep is how many seconds the transport's ± buttons and the arrow keys
 	// move a local file; zero stores the default.
 	SeekStep int `json:"seekStepSec"`
@@ -151,9 +157,12 @@ func (a *App) prefs() prefsDoc {
 	bare := a.bareMode
 	focus := a.playerPage.audioFocus
 	active := a.playerPage.active
+	subtitleAuto := a.subtitleAuto
 	if !a.remember {
 		doc := a.defaultPrefs(&remember)
 		doc.Positions = a.positionCopy()
+		doc.SubtitleAuto = &subtitleAuto
+		doc.Subtitles = a.subtitlePrefCopy()
 		doc.SeekStep = a.seekStepSeconds()
 		doc.AutoPlay = &autoPlay
 		doc.LowLatency = &lowLatency
@@ -190,6 +199,8 @@ func (a *App) prefs() prefsDoc {
 		PatrolInterval: a.patrolSeconds(),
 		TreeOpen:       open,
 		Positions:      a.positionCopy(),
+		SubtitleAuto:   &subtitleAuto,
+		Subtitles:      a.subtitlePrefCopy(),
 		SeekStep:       a.seekStepSeconds(),
 		AutoPlay:       &autoPlay,
 		LowLatency:     &lowLatency,
@@ -287,6 +298,18 @@ func (a *App) loadPrefs() {
 	}
 	if p.SeekStep > 0 {
 		a.seekSeconds = p.SeekStep
+	}
+	if p.SubtitleAuto != nil {
+		a.subtitleAuto = *p.SubtitleAuto
+	}
+	if len(p.Subtitles) > 0 {
+		a.subtitles = make(map[string]subPref, len(p.Subtitles))
+		for path, pref := range p.Subtitles {
+			if path == "" {
+				continue
+			}
+			a.subtitles[path] = pref
+		}
 	}
 	if p.AutoPlay != nil {
 		a.autoPlay = *p.AutoPlay

@@ -257,17 +257,22 @@ func (a *App) menuFlyoutView(i int) {
 }
 
 // openSubMenuFlyout creates the sub-menu flyout beside the parent row, owned by
-// the menu bar drop-down flyout so it closes with it. FitContent sizes it to
-// its contents.
+// the menu bar drop-down flyout so it closes with it. A sub-menu of the wall
+// cell's context menu, which is drawn in the window rather than in a flyout,
+// belongs to the main window instead. FitContent sizes it to its contents.
 func (a *App) openSubMenuFlyout(parentItem ui.Element, children []menuEntry) {
+	owner := a.menuFlyout
 	if !a.menuFlyoutActive() {
-		return
+		if a.playerPage.cellMenuFor < 0 || a.win == nil {
+			return
+		}
+		owner = a.win
 	}
 	if a.subMenuFlyout != nil && !a.subMenuFlyout.IsDestroyed() {
 		a.subMenuFlyout.Close()
 	}
 	a.subMenuFlyout = mygo.NewFlyout(mygo.FlyoutOptions{
-		Parent:     a.menuFlyout,
+		Parent:     owner,
 		Anchor:     flyoutAnchor(parentItem.Bounds(), a.zoomFactor()),
 		Placement:  mygo.PlacementRightStart,
 		Gap:        2,

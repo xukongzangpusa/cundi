@@ -588,6 +588,8 @@ func (a *App) escapeAction() {
 		a.closeGroupEditor()
 	case st.importOpen:
 		a.closeImport()
+	case a.subtitleOpen:
+		a.closeSubtitleDialog()
 	case a.propsOpen:
 		a.closeProps()
 	case a.helpOpen:

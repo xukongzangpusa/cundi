@@ -294,6 +294,7 @@ func New(cfg conf.PlayerFile, log *slog.Logger, libs ...Library) *App {
 		autoPlay:      false,
 		lowLatency:    true,
 		minimizePause: true,
+		subtitleAuto:  true,
 	}
 	a.dark = darkMode(a.themePref)
 	// Nothing is stored on a first run, so the interface reads the OS here;

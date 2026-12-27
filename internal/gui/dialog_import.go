@@ -202,6 +202,7 @@ func (a *App) playLocalPath(i int, raw string) {
 	cell.snap = nil
 	cell.sourceID, cell.sourceName, cell.sourceAddr = "", sourceNameFromPath(p), p
 	cell.proto = ""
+	a.resetCellSubtitle(cell)
 	a.selectPlayerCell(i)
 	a.playPlayerCell(i)
 }

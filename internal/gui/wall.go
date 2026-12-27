@@ -375,11 +375,21 @@ func (a *App) playerCellView(i int) {
 			}
 		})
 	box = box.Children(func() {
+		// The subtitle overlay sits at the foot of the picture, so the cell's
+		// laid-out size is read after each frame; it only changes on a resize or
+		// a split change.
+		ui.AfterFrame(func() {
+			r := box.Bounds()
+			if r.W > 0 && r.H > 0 && (cell.viewW != r.W || cell.viewH != r.H) {
+				cell.viewW, cell.viewH = r.W, r.H
+			}
+		})
 		ui.Show(func() bool { return a.cellHover.Get() == i }, func() {
 			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 				s.Background(func() s.Color { return s.Palette.Text.Alpha(0.05) })).IgnoreInput(true)
 		})
 		a.playerCellStage(i)
+		a.subtitleOverlay(i)
 		a.cellBrackets(i, radius)
 		// Up/Down answer on the window that owns the sound: the speaker and the
 		// level ride in the picture's top-left corner, and the picture itself is
@@ -680,6 +690,14 @@ func (a *App) cellMenuAt(i int) {
 			a.restartLocalCell(i)
 		}})
 	}
+	// 字幕 is a sub-menu: the same rows as the menu bar's drop-downs, so the
+	// candidates open beside the parent row instead of lengthening the cell menu.
+	subEntries := a.subtitleEntries(i)
+	subItem := menuEntry{icon: "list", label: T("sub.menu"), children: subEntries}
+	if len(subEntries) == 1 && subEntries[0].disabled {
+		subItem.disabled = true
+	}
+	items = append(items, subItem)
 	items = append(items,
 		menuEntry{icon: "stop", label: T("wall.stopRelease"), onClick: func() {
 			closeMenu()
@@ -707,6 +725,7 @@ func (a *App) cellMenuAt(i int) {
 	ui.Watch(open.Get, func(on, prev bool) {
 		if !on && prev && a.playerPage.cellMenuFor == i {
 			a.playerPage.cellMenuFor = -1
+			a.closeSubMenuFlyout()
 		}
 	})
 }
