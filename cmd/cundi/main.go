@@ -20,6 +20,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -135,14 +137,30 @@ func versionRequested(args []string) bool {
 		if !strings.HasPrefix(arg, "-") {
 			continue
 		}
-		name, value, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		// One or two dashes, the same spellings flag accepts; a third dash is
+		// not a flag and must not be treated as one.
+		trimmed := strings.TrimPrefix(arg, "-")
+		if strings.HasPrefix(trimmed, "-") {
+			trimmed = strings.TrimPrefix(trimmed, "-")
+		} else if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "-") {
+			continue
+		}
+		name, value, hasValue := strings.Cut(trimmed, "=")
 		if name != "version" {
 			continue
 		}
-		// -version=false is a deliberate no: let the normal path run.
-		if !hasValue || (value != "false" && value != "0") {
-			return true
+		// -version=false (and the other false spellings flag accepts) is a
+		// deliberate no: let the normal path run. An unparseable value is left
+		// for flag.Parse to report instead of printing the version.
+		if hasValue {
+			if on, err := strconv.ParseBool(value); err != nil || !on {
+				continue
+			}
 		}
+		return true
 	}
 	return false
 }
@@ -183,16 +201,38 @@ func relaunchWithStderr(f *os.File) {
 	} else {
 		cmd.Stderr = f
 	}
-	cmd.Env = append(os.Environ(),
-		"CUNDI_CHILD=1",
-		// Crash tracebacks: the runtime ends a fatal fault in a real crash
-		// signal, the exit code says which fault it was, and the report on
-		// stderr — now crash.log — carries the whole stack.
-		"GOTRACEBACK=crash")
+	cmd.Env = relaunchEnv(os.Environ())
 	if err := cmd.Start(); err != nil {
 		return // relaunching is best effort; run this copy instead
 	}
 	os.Exit(0)
+}
+
+// relaunchEnv returns the child's environment with the relaunch markers
+// replaced rather than duplicated: an inherited CUNDI_CHILD or GOTRACEBACK
+// must not sit alongside the value the child needs.
+func relaunchEnv(env []string) []string {
+	out := make([]string, 0, len(env)+2)
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if envKeyIs(name, "CUNDI_CHILD") || envKeyIs(name, "GOTRACEBACK") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	// Crash tracebacks: the runtime ends a fatal fault in a real crash
+	// signal, the exit code says which fault it was, and the report on
+	// stderr — now crash.log — carries the whole stack.
+	return append(out, "CUNDI_CHILD=1", "GOTRACEBACK=crash")
+}
+
+// envKeyIs compares environment variable names the way the platform does:
+// case-insensitively on Windows, exactly on Unix.
+func envKeyIs(name, want string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(name, want)
+	}
+	return name == want
 }
 
 // hookFFmpegLog routes av_log into the daily log. The decoder's own error
