@@ -1068,9 +1068,24 @@ func (a *App) setPlayerSplit(next int) {
 		st.cells[0].audioOpening = false
 		st.cells[keep] = playerCell{seq: seq + 1}
 		st.split = 1
+		// The kept window is the operator's selection, so it keeps the focus
+		// and the sound. Focus is set before the play so the open builds its
+		// audio chain, and set again after it because stopping the cell cleared
+		// the focus on the way.
+		st.active, st.audioFocus = 0, 0
+		// The volume signals are keyed by cell address; the copy above changed
+		// what cells[0] holds, so its cached level and the vacated slot's must
+		// follow the new values.
+		if sig := a.volSigs[&st.cells[0]]; sig != nil {
+			sig.Set(a.cellVolume(&st.cells[0]))
+		}
+		if sig := a.volSigs[&st.cells[keep]]; sig != nil {
+			sig.Set(a.cellVolume(&st.cells[keep]))
+		}
 		if strings.TrimSpace(st.cells[0].addr) != "" {
 			a.playPlayerCell(0)
 		}
+		st.audioFocus = 0
 		a.selectPlayerCell(0)
 		a.syncVideoHeight()
 		a.playerFocusAudio()
