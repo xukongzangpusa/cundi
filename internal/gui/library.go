@@ -636,8 +636,11 @@ func (a *App) persistWallSlots() {
 	if g == nil || g.System {
 		return
 	}
-	slots := make([]string, len(a.playerPage.cells))
-	for i := range a.playerPage.cells {
+	// Only the visible grid is the group's layout: a slot outside the current
+	// split keeps its address so growing the grid reopens it, but its old
+	// source binding is dormant and must not be written back as a member.
+	slots := make([]string, a.playerPage.split)
+	for i := range slots {
 		slots[i] = a.playerPage.cells[i].sourceID
 	}
 	for len(slots) > 0 && slots[len(slots)-1] == "" {

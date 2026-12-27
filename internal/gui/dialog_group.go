@@ -122,8 +122,9 @@ func (a *App) saveGroupEditor() {
 
 // persistWallSlotsTo writes the wall's current bindings into one group.
 func (a *App) persistWallSlotsTo(groupID string) {
-	slots := make([]string, len(a.playerPage.cells))
-	for i := range a.playerPage.cells {
+	// The visible grid only: slots outside the current split are dormant.
+	slots := make([]string, a.playerPage.split)
+	for i := range slots {
 		slots[i] = a.playerPage.cells[i].sourceID
 	}
 	for len(slots) > 0 && slots[len(slots)-1] == "" {
