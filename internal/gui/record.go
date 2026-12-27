@@ -65,6 +65,9 @@ func (a *App) startCellRecording(i int) {
 		return
 	}
 	recorder := record.NewRecorder(a.recordRootOf(), snapshotFolder(snapshotName(cell), cell.addr))
+	recorder.SetFileHook(func(path string) {
+		a.post(func() { a.onRecordSubtitleOpen(i, path) })
+	})
 	cell.recorder = recorder
 	cell.recording = true
 	if cell.stream != nil {
@@ -90,6 +93,7 @@ func (a *App) stopCellRecording(i int) {
 	}
 	recorder := cell.recorder
 	cell.recorder, cell.recording = nil, false
+	a.finishRecordSubtitle(i)
 	if cell.stream != nil {
 		cell.stream.ClearRecorder()
 	}
@@ -154,6 +158,7 @@ func (a *App) stopCellRecordingQuiet(i int) {
 	}
 	recorder := cell.recorder
 	cell.recorder, cell.recording = nil, false
+	a.finishRecordSubtitle(i)
 	if cell.stream != nil {
 		cell.stream.ClearRecorder()
 	}

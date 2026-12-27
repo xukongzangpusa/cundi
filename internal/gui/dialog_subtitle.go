@@ -70,15 +70,38 @@ func (a *App) subtitleDialogView() {
 			dialogHeader(S("sub.subtitle", i+1, a.cellName(i)), T("sub.hint"), subDialogWidth, a.closeSubtitleDialog)
 			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(2, 14, 10, 14), s.Gap(6)).Children(func() {
-					ui.Text(S("sub.groupExternal", len(cell.subCands))).
+					external, embedded := 0, 0
+					for _, c := range cell.subCands {
+						if c.Source == subtitle.SourceEmbedded {
+							embedded++
+						} else {
+							external++
+						}
+					}
+					ui.Text(S("sub.groupExternal", external)).
 						Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Padding(2, 4))
 					a.subtitleChoiceRow(i, -1)
-					for idx := range cell.subCands {
-						a.subtitleChoiceRow(i, idx)
+					for idx, c := range cell.subCands {
+						if c.Source == subtitle.SourceExternal {
+							a.subtitleChoiceRow(i, idx)
+						}
 					}
-					if len(cell.subCands) == 0 {
+					if external == 0 {
 						ui.Text(T("sub.none")).
 							Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Padding(6, 4))
+					}
+					if embedded > 0 || cell.subEmbeddedLoading {
+						ui.Text(S("sub.groupEmbedded", embedded)).
+							Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Padding(8, 4, 2, 4))
+						for idx, c := range cell.subCands {
+							if c.Source == subtitle.SourceEmbedded {
+								a.subtitleChoiceRow(i, idx)
+							}
+						}
+						if embedded == 0 {
+							ui.Text(T("sub.embeddedLoading")).
+								Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Padding(6, 4))
+						}
 					}
 				})
 			})
@@ -102,7 +125,7 @@ func (a *App) subtitleChoiceRow(i, idx int) {
 	}
 	selected := cell.sub == nil
 	if !off {
-		selected = cell.sub != nil && sameSubtitlePath(cell.subPath, c.Path)
+		selected = cell.sub != nil && sameSubtitleID(cell.subPath, c.CandidateID())
 	}
 	disabled := !off && c.Track == nil
 
@@ -147,15 +170,29 @@ func (a *App) subtitleChoiceRow(i, idx int) {
 			return
 		}
 		tag(subtitleLangLabel(c.Language))
-		ui.Text(c.Name).Style(s.FontSize(12.5), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…")).Tooltip(c.Path)
-		meta := c.Format.String()
+		name := subtitleCandidateName(c)
+		tooltip := c.Path
+		if c.Source == subtitle.SourceEmbedded {
+			tooltip = S("sub.embeddedTooltip", c.StreamIndex+1, c.CodecLabel)
+		}
+		ui.Text(name).Style(s.FontSize(12.5), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…")).Tooltip(tooltip)
+		format := c.Format.String()
+		if c.Source == subtitle.SourceEmbedded && c.CodecLabel != "" {
+			format = strings.ToUpper(c.CodecLabel)
+		}
+		meta := format
 		if c.Err != nil {
 			meta = T("sub.unsupported")
-		} else {
-			meta = fmt.Sprintf("%s · %s", c.Format.String(), S("sub.cues", c.CueCount()))
+		} else if c.Bitmap {
+			meta = T("sub.bitmapTrack")
+		} else if c.Track != nil {
+			meta = fmt.Sprintf("%s · %s", format, S("sub.cues", c.CueCount()))
 		}
 		if c.Forced {
 			meta = T("sub.forced") + " · " + meta
+		}
+		if c.Source == subtitle.SourceEmbedded && c.Default {
+			meta = T("sub.defaultTrack") + " · " + meta
 		}
 		ui.Text(meta).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 	})
@@ -196,13 +233,49 @@ func (a *App) subtitleControls(i int) {
 			}
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+			on := a.subtitleSnapshot
+			bg, edge := s.Palette.Background, s.Palette.Border
+			if on {
+				bg, edge = colors().wash, s.Palette.Accent
+			}
+			toggle := ui.ButtonBase().Style(
+				s.Height(26), s.Padding(0, 10), s.Radius(6), s.Align(s.Center), s.Gap(6),
+				s.Cursor(s.CursorPointer), s.Background(bg), s.BorderWidth(1), s.BorderColor(edge),
+				s.Hover(s.Background(colors().wash)),
+			).OnClick(func() { a.toggleSubtitleSnapshot() })
+			toggle.Children(func() {
+				ui.Box().Style(
+					s.Width(12), s.Height(12), s.Radius(3), s.BorderWidth(1),
+					s.BorderColor(func() s.Color {
+						if on {
+							return s.Palette.Accent
+						}
+						return s.Palette.TextMuted
+					}), s.Align(s.Center), s.Justify(s.Center),
+				).Children(func() {
+					if on {
+						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(2), s.Background(s.Palette.Accent))
+					}
+				})
+				ui.Text(T("sub.snapshotToggle")).Style(s.FontSize(12), s.TextColor(s.Palette.Text))
+			})
 			dialogButton(T("sub.chooseFile"), func() { a.pickSubtitleFile(i) })
-			label := ""
+			label, tip := "", ""
 			if cell.subPath != "" {
-				label = filepath.Base(cell.subPath)
+				if strings.HasPrefix(cell.subPath, "embedded:") {
+					for _, c := range cell.subCands {
+						if sameSubtitleID(c.CandidateID(), cell.subPath) {
+							label = S("sub.activeEmbedded", subtitleCandidateName(c))
+							tip = S("sub.embeddedTooltip", c.StreamIndex+1, c.CodecLabel)
+							break
+						}
+					}
+				} else {
+					label, tip = filepath.Base(cell.subPath), cell.subPath
+				}
 			}
 			if label != "" {
-				ui.Text(label).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…")).Tooltip(cell.subPath)
+				ui.Text(label).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…")).Tooltip(tip)
 			}
 		})
 	})

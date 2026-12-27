@@ -47,6 +47,8 @@ type prefsDoc struct {
 	Positions map[string]float64 `json:"positions"`
 	// SubtitleAuto is 自动加载字幕; nil stores the default, which is on.
 	SubtitleAuto *bool `json:"subtitleAuto,omitempty"`
+	// SubtitleSnapshot is 抓图包含字幕; nil stores the default, which is on.
+	SubtitleSnapshot *bool `json:"subtitleSnapshot,omitempty"`
 	// Subtitles remembers each local video's caption choice, delay and text
 	// size, keyed like Positions. It is kept whether or not the layout is
 	// remembered, like a film's place.
@@ -158,10 +160,12 @@ func (a *App) prefs() prefsDoc {
 	focus := a.playerPage.audioFocus
 	active := a.playerPage.active
 	subtitleAuto := a.subtitleAuto
+	subtitleSnapshot := a.subtitleSnapshot
 	if !a.remember {
 		doc := a.defaultPrefs(&remember)
 		doc.Positions = a.positionCopy()
 		doc.SubtitleAuto = &subtitleAuto
+		doc.SubtitleSnapshot = &subtitleSnapshot
 		doc.Subtitles = a.subtitlePrefCopy()
 		doc.SeekStep = a.seekStepSeconds()
 		doc.AutoPlay = &autoPlay
@@ -200,6 +204,7 @@ func (a *App) prefs() prefsDoc {
 		TreeOpen:       open,
 		Positions:      a.positionCopy(),
 		SubtitleAuto:   &subtitleAuto,
+		SubtitleSnapshot: &subtitleSnapshot,
 		Subtitles:      a.subtitlePrefCopy(),
 		SeekStep:       a.seekStepSeconds(),
 		AutoPlay:       &autoPlay,
@@ -301,6 +306,9 @@ func (a *App) loadPrefs() {
 	}
 	if p.SubtitleAuto != nil {
 		a.subtitleAuto = *p.SubtitleAuto
+	}
+	if p.SubtitleSnapshot != nil {
+		a.subtitleSnapshot = *p.SubtitleSnapshot
 	}
 	if len(p.Subtitles) > 0 {
 		a.subtitles = make(map[string]subPref, len(p.Subtitles))

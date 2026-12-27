@@ -6,32 +6,57 @@
 package subtitle
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 )
 
-// Candidate is one caption file found beside a video. Track is parsed when the
-// file was readable; Err says why a candidate the operator can still see in a
-// picker could not be parsed.
+// Source distinguishes caption files beside the video from tracks embedded in
+// the container.
+type Source uint8
+
+const (
+	// SourceExternal is a caption file on disk.
+	SourceExternal Source = iota
+	// SourceEmbedded is a subtitle elementary stream inside a local video.
+	SourceEmbedded
+)
+
+// Candidate is one caption track available for a video: an external file or an
+// embedded stream. Track is parsed when the caption was readable; Err says why a
+// candidate the operator can still see in a picker could not be parsed.
 type Candidate struct {
-	// Path is the caption file itself.
+	// Path is the external caption file; empty for embedded tracks.
 	Path string
-	// Name is its base name, shown beside the video's name.
+	// Name is the file name or embedded track title shown in the picker.
 	Name string
 	// Format is the syntax the extension (or content) names.
 	Format Format
 	// Language is a coarse tag such as "zh-Hans", "zh-Hant", "en" or "ja";
-	// empty means the name carried no tag the parser recognised.
+	// empty means no tag the parser recognised.
 	Language string
-	// Forced marks a forced/signs-only track, which is listed after the full
-	// captions so the default pick skips it while full ones exist.
+	// Forced marks a forced/signs-only track, listed after full captions.
 	Forced bool
-	// Track holds the parsed cues, nil when Err is set.
+	// Track holds the parsed cues, nil when Err is set or for a bitmap track.
 	Track *Track
-	// Err is why the file could not be parsed.
+	// Err is why the candidate could not be used.
 	Err error
+
+	// Source is external (default) or embedded in the video container.
+	Source Source
+	// StreamIndex is the FFmpeg stream index for embedded tracks, -1 otherwise.
+	StreamIndex int
+	// Title is the embedded stream's container title (may be empty).
+	Title string
+	// Default marks the container's default subtitle stream.
+	Default bool
+	// CodecLabel names the raw embedded codec (e.g. "mov_text", "pgssub").
+	CodecLabel string
+	// Bitmap marks an image-based embedded track (PGS/DVB/DVD), rendered as
+	// pictures instead of text.
+	Bitmap bool
 }
 
 // CueCount is how many cues the candidate holds, zero when it failed to parse.
@@ -40,6 +65,18 @@ func (c Candidate) CueCount() int {
 		return 0
 	}
 	return c.Track.Len()
+}
+
+// CandidateID returns the stable key used to remember an operator's choice.
+// External files stay keyed by their path so prefs written by phase 1 keep
+// working; embedded tracks use a composed key that survives reopens.
+func (c Candidate) CandidateID() string {
+	if c.Source == SourceExternal || c.Path != "" {
+		return c.Path
+	}
+	return fmt.Sprintf("embedded:%d:%s:%s:%s",
+		c.StreamIndex, strings.ToLower(c.CodecLabel), c.Language,
+		strings.ToLower(strings.TrimSpace(c.Title)))
 }
 
 // Discover lists every caption file beside videoPath: files whose base name is
@@ -82,13 +119,15 @@ func Discover(videoPath string) []Candidate {
 		lang, forced := parseTags(rest)
 		path := filepath.Join(dir, name)
 		c := Candidate{
-			Path:     path,
-			Name:     name,
-			Format:   format,
-			Language: lang,
-			Forced:   forced,
+			Path:        path,
+			Name:        name,
+			Format:      format,
+			Language:    lang,
+			Forced:      forced,
+			Source:      SourceExternal,
+			StreamIndex: -1,
 		}
-		track, perr := ParseFile(path)
+		track, perr := ParseFileLang(path, lang)
 		if perr != nil {
 			c.Err = perr
 		} else {
@@ -96,22 +135,37 @@ func Discover(videoPath string) []Candidate {
 		}
 		out = append(out, c)
 	}
-	sortCandidates(out)
+	SortCandidates(out)
 	return out
 }
 
-// sortCandidates orders candidates for the default pick.
-func sortCandidates(cands []Candidate) {
+// SortCandidates orders external and embedded candidates for the default pick.
+// External files come first (the operator placed them deliberately), then
+// embedded tracks by default flag, full-before-forced, text-before-bitmap,
+// language preference, format, stream index and name.
+func SortCandidates(cands []Candidate) {
 	sort.SliceStable(cands, func(i, j int) bool {
 		a, b := cands[i], cands[j]
+		if a.Source != b.Source {
+			return a.Source == SourceExternal
+		}
+		if a.Source == SourceEmbedded && a.Default != b.Default {
+			return a.Default
+		}
 		if a.Forced != b.Forced {
 			return !a.Forced
+		}
+		if a.Bitmap != b.Bitmap {
+			return !a.Bitmap
 		}
 		if ra, rb := languageRank(a.Language), languageRank(b.Language); ra != rb {
 			return ra < rb
 		}
 		if a.Format != b.Format {
 			return a.Format < b.Format
+		}
+		if a.StreamIndex != b.StreamIndex {
+			return a.StreamIndex < b.StreamIndex
 		}
 		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
 	})

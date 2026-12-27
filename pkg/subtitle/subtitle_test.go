@@ -12,6 +12,11 @@ import (
 	"testing"
 	"time"
 	"unicode/utf16"
+
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/japanese"
+	"golang.org/x/text/encoding/korean"
+	"golang.org/x/text/encoding/traditionalchinese"
 )
 
 func TestParseSRT(t *testing.T) {
@@ -237,5 +242,45 @@ func TestParseTags(t *testing.T) {
 		if lang != tc.lang || forced != tc.forced {
 			t.Errorf("parseTags(%q) = (%q, %v), want (%q, %v)", tc.rest, lang, forced, tc.lang, tc.forced)
 		}
+	}
+}
+
+func TestLegacyEncodings(t *testing.T) {
+	body := "1\n00:00:00,100 --> 00:00:01,000\n"
+	cases := []struct {
+		lang string
+		text string
+		enc  encoding.Encoding
+	}{
+		{"zh-Hant", "繁體中文測試", traditionalchinese.Big5},
+		{"ja", "日本語テスト", japanese.ShiftJIS},
+		{"ko", "한국어 테스트", korean.EUCKR},
+	}
+	for _, tc := range cases {
+		t.Run(tc.lang, func(t *testing.T) {
+			raw, err := tc.enc.NewEncoder().Bytes([]byte(body + tc.text + "\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "movie."+tc.lang+".srt")
+			if err := os.WriteFile(path, raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			track, err := ParseFileLang(path, tc.lang)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if track.Len() != 1 || strings.Join(track.Cues[0].Lines, "") != tc.text {
+				t.Fatalf("decoded = %+v, want %q", track.Cues, tc.text)
+			}
+		})
+	}
+}
+
+func TestCleanLines(t *testing.T) {
+	got := CleanLines([]string{`{\b1}Hello\N<b>world</b>`, "", `  &amp; done  `})
+	want := []string{"Hello", "world", "& done"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("CleanLines = %q, want %q", got, want)
 	}
 }

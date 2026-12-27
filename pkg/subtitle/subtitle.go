@@ -23,10 +23,14 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/japanese"
+	"golang.org/x/text/encoding/korean"
 	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/traditionalchinese"
 )
 
-// Format is one caption file syntax.
+// Format is one caption syntax.
 type Format int
 
 const (
@@ -36,6 +40,8 @@ const (
 	FormatVTT
 	// FormatASS is ASS/SSA, whose [Events] dialogue lines carry the text.
 	FormatASS
+	// FormatText is plain or 3GPP/mov_text caption text from a container.
+	FormatText
 )
 
 // String names the format the way a picker shows it.
@@ -47,6 +53,8 @@ func (f Format) String() string {
 		return "VTT"
 	case FormatASS:
 		return "ASS"
+	case FormatText:
+		return "TEXT"
 	default:
 		return "?"
 	}
@@ -129,10 +137,16 @@ func (t *Track) At(d time.Duration) []string {
 // Parse parses data in the given syntax. Text that is not valid UTF-8 is read
 // as GB18030, which is what Chinese caption files saved by older editors use.
 func Parse(data []byte, f Format) (*Track, error) {
-	text := decodeText(data)
+	return ParseLang(data, f, "")
+}
+
+// ParseLang parses data with a language hint (such as "zh-Hant" or "ja") that
+// selects a regional legacy encoding before falling back to GB18030.
+func ParseLang(data []byte, f Format, lang string) (*Track, error) {
+	text := decodeText(data, lang)
 	var cues []Cue
 	switch f {
-	case FormatSRT:
+	case FormatSRT, FormatText:
 		cues = parseSRT(text)
 	case FormatVTT:
 		cues = parseVTT(text)
@@ -144,6 +158,15 @@ func Parse(data []byte, f Format) (*Track, error) {
 	if len(cues) == 0 {
 		return nil, errors.New("subtitle: no caption cues found")
 	}
+	return NewTrack(cues), nil
+}
+
+// NewTrack builds a Track from cues coming from a container or any other
+// source, sorting them and computing the longest duration At needs.
+func NewTrack(cues []Cue) *Track {
+	if len(cues) == 0 {
+		return nil
+	}
 	sort.SliceStable(cues, func(i, j int) bool { return cues[i].Start < cues[j].Start })
 	t := &Track{Cues: cues}
 	for _, c := range cues {
@@ -151,12 +174,18 @@ func Parse(data []byte, f Format) (*Track, error) {
 			t.maxDur = d
 		}
 	}
-	return t, nil
+	return t
 }
 
 // ParseFile reads and parses one caption file. The syntax comes from the
 // extension, falling back to sniffing the content for an unknown extension.
 func ParseFile(path string) (*Track, error) {
+	return ParseFileLang(path, "")
+}
+
+// ParseFileLang reads and parses one caption file with a language hint for
+// legacy encodings. The hint usually comes from the file's own language tag.
+func ParseFileLang(path, lang string) (*Track, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("subtitle: read %s: %w", filepath.Base(path), err)
@@ -168,13 +197,29 @@ func ParseFile(path string) (*Track, error) {
 			return nil, ErrUnsupportedFormat
 		}
 	}
-	return Parse(data, f)
+	return ParseLang(data, f, lang)
+}
+
+// CleanLines turns raw decoded caption lines (from a container or a text
+// subtitle) into the clean lines a cue displays: ASS override tags and \N line
+// breaks are expanded, HTML-like tags and entities are resolved, and blank
+// lines are dropped.
+func CleanLines(lines []string) []string {
+	var expanded []string
+	for _, ln := range lines {
+		ln = stripASSOverrides(ln)
+		ln = strings.ReplaceAll(ln, `\N`, "\n")
+		ln = strings.ReplaceAll(ln, `\n`, "\n")
+		ln = strings.ReplaceAll(ln, `\h`, " ")
+		expanded = append(expanded, strings.Split(ln, "\n")...)
+	}
+	return cleanLines(stripTags(decodeEntities(expanded)))
 }
 
 // sniffFormat guesses a caption syntax from the first bytes when the file name
 // says nothing useful: WebVTT's header, an ASS script section or SubRip's arrow.
 func sniffFormat(data []byte) (Format, bool) {
-	text := strings.TrimSpace(decodeText(data))
+	text := strings.TrimSpace(decodeText(data, ""))
 	if text == "" {
 		return FormatSRT, false
 	}
@@ -198,8 +243,9 @@ func sniffFormat(data []byte) (Format, bool) {
 }
 
 // decodeText turns the file's bytes into UTF-8 text: UTF-8 with or without a
-// BOM, UTF-16 with a BOM, or GB18030 when the bytes are not valid UTF-8.
-func decodeText(data []byte) string {
+// BOM, UTF-16 with a BOM, a language-hinted legacy encoding (Big5, Shift_JIS,
+// EUC-KR), or GB18030 as the Chinese fallback.
+func decodeText(data []byte, lang string) string {
 	if len(data) >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF {
 		return string(data[3:])
 	}
@@ -212,8 +258,20 @@ func decodeText(data []byte) string {
 	if utf8.Valid(data) {
 		return string(data)
 	}
-	if out, err := simplifiedchinese.GB18030.NewDecoder().Bytes(data); err == nil {
-		return string(out)
+	decoders := []*encoding.Decoder{}
+	switch lang {
+	case "zh-Hant":
+		decoders = append(decoders, traditionalchinese.Big5.NewDecoder())
+	case "ja":
+		decoders = append(decoders, japanese.ShiftJIS.NewDecoder())
+	case "ko":
+		decoders = append(decoders, korean.EUCKR.NewDecoder())
+	}
+	decoders = append(decoders, simplifiedchinese.GB18030.NewDecoder())
+	for _, d := range decoders {
+		if out, err := d.Bytes(data); err == nil {
+			return string(out)
+		}
 	}
 	return strings.ToValidUTF8(string(data), "\uFFFD")
 }

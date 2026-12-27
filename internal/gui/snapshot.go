@@ -20,6 +20,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xukongzangpusa/cundi/pkg/crash"
+	"github.com/xukongzangpusa/cundi/pkg/player"
 )
 
 // captureSnapshot saves the picture the active window shows right now. The
@@ -51,6 +52,12 @@ func (a *App) captureCell(i int) {
 		a.toast(T("err.noPictureToSnap"))
 		return
 	}
+	// Compose the caption on a copy owned by this snapshot if it is currently
+	// visible; the player's frame buffer is never modified.
+	spec := a.snapshotSubtitleSpec(cell, img)
+	if spec.Text != "" || spec.Bitmap != nil {
+		spec.apply(img)
+	}
 	addr := cell.addr
 	name := snapshotName(cell)
 	go func() {
@@ -70,6 +77,21 @@ func (a *App) captureCell(i int) {
 			a.playerChanged()
 		})
 	}()
+}
+
+// composePausedStill captures the current frame with the visible caption
+// composited into it, so a paused window shows the same picture as a manual
+// snapshot while the live overlay stays hidden to avoid double drawing.
+func (a *App) composePausedStill(cell *playerCell, s *player.Stream) {
+	if s == nil {
+		return
+	}
+	img := s.Snapshot()
+	if img == nil {
+		return
+	}
+	a.snapshotSubtitleSpec(cell, img).apply(img)
+	cell.snap = ui.NewBitmap(img)
 }
 
 // snapshotName is what the stream calls itself: the bound source's name, the file

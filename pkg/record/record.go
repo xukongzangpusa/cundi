@@ -81,6 +81,10 @@ type Recorder struct {
 	flacNum   uint64 // FLAC sample counter, monotonic across files
 	werr      error  // first write error; stops the recorder
 	lastFile  string // the most recent file written, for the operator's toast
+	// fileHook, when set, is called with each new segment path when a file is
+	// opened or rotated. It must be fast and must not call back into Recorder:
+	// the GUI uses it to post a sidecar-subtitle update to the main thread.
+	fileHook func(string)
 
 	dropped atomic.Int64
 }
@@ -565,7 +569,23 @@ func (r *Recorder) tryOpenLocked() bool {
 	}
 	r.w = sw
 	r.lastFile = path
+	if hook := r.fileHook; hook != nil {
+		hook(path)
+	}
 	return true
+}
+
+// SetFileHook installs a callback that runs on the writer goroutine whenever a
+// recording segment is opened or rotated. It cannot block or call back into
+// this Recorder.
+func (r *Recorder) SetFileHook(fn func(string)) {
+	r.mu.Lock()
+	r.fileHook = fn
+	last := r.lastFile
+	r.mu.Unlock()
+	if fn != nil && last != "" {
+		fn(last)
+	}
 }
 
 // LastFile is the most recent file the recorder wrote, or empty when it never

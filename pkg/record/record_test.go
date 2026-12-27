@@ -532,3 +532,26 @@ func fileBytes(t *testing.T, path string) []byte {
 	}
 	return data
 }
+
+func TestRecorderCallsFileHook(t *testing.T) {
+	dir := t.TempDir()
+	r := NewRecorder(dir, "stream")
+	var hooked []string
+	r.SetFileHook(func(path string) { hooked = append(hooked, path) })
+	extra := annexb(spsOf(0x28), ppsOf())
+	r.ParamsChanged(CodecParams{
+		Video:         astiav.CodecIDH264,
+		VideoExtra:    extra,
+		VideoTimeBase: astiav.NewRational(1, 90000),
+	})
+	r.WriteVideo(vidPacket(annexb(spsOf(0x28), ppsOf(), idrOf(0xCC, 32)), 0))
+	if err := r.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if len(hooked) != 1 || filepath.Ext(hooked[0]) != ".mp4" {
+		t.Fatalf("file hook paths = %v, want one .mp4", hooked)
+	}
+	if hooked[0] != r.LastFile() {
+		t.Fatalf("hook path = %q, LastFile = %q", hooked[0], r.LastFile())
+	}
+}

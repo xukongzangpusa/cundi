@@ -75,7 +75,7 @@ func TestSubtitleAutoSelectsPreferredCandidate(t *testing.T) {
 	}
 	a.updateCellSubtitle(cell)
 	want := filepath.Join(filepath.Dir(video), "movie.zh-Hans.srt")
-	if !sameSubtitlePath(cell.subPath, want) {
+	if !sameSubtitleID(cell.subPath, want) {
 		t.Fatalf("default subtitle = %q, want %q", cell.subPath, want)
 	}
 	if len(cell.subCands) != 4 {
@@ -137,7 +137,7 @@ func TestSubtitleChoiceDelaySizeRememberedAcrossReopen(t *testing.T) {
 	if !ok {
 		t.Fatal("picking a subtitle stored no preference")
 	}
-	if !sameSubtitlePath(pref.File, wantPath) || pref.DelayMs != -500 || pref.Size != "large" {
+	if !sameSubtitleID(pref.File, wantPath) || pref.DelayMs != -500 || pref.Size != "large" {
 		t.Fatalf("stored preference = %+v, want file %q delay -500 size large", pref, wantPath)
 	}
 
@@ -150,7 +150,7 @@ func TestSubtitleChoiceDelaySizeRememberedAcrossReopen(t *testing.T) {
 	t.Cleanup(vp.Close)
 	cell.video = vp
 	a.attachSubtitle(cell)
-	if !sameSubtitlePath(cell.subPath, wantPath) {
+	if !sameSubtitleID(cell.subPath, wantPath) {
 		t.Fatalf("reopened subtitle = %q, want %q", cell.subPath, wantPath)
 	}
 	if cell.subDelay != -subDelayStep || cell.subSize != subSizeLarge {
@@ -265,10 +265,10 @@ func TestSubtitleMenuAndPickerDialog(t *testing.T) {
 	}
 	tt.Frame()
 	cell := &a.playerPage.cells[0]
-	if !sameSubtitlePath(cell.subPath, filepath.Join(filepath.Dir(video), "movie.en.srt")) {
+	if !sameSubtitleID(cell.subPath, filepath.Join(filepath.Dir(video), "movie.en.srt")) {
 		t.Fatalf("clicking a row chose %q, want movie.en.srt", cell.subPath)
 	}
-	if got := a.subtitles[data.LocalPathKey(video)].File; !sameSubtitlePath(got, cell.subPath) {
+	if got := a.subtitles[data.LocalPathKey(video)].File; !sameSubtitleID(got, cell.subPath) {
 		t.Fatalf("picker pick was not remembered: %q", got)
 	}
 
@@ -310,19 +310,19 @@ func TestSubtitleFileFromDiskJoinsCandidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.useSubtitleFile(0, ext, track)
-	if !sameSubtitlePath(cell.subPath, ext) {
+	if !sameSubtitleID(cell.subPath, ext) {
 		t.Fatalf("chosen file = %q, want %q", cell.subPath, ext)
 	}
 	found := false
 	for _, c := range cell.subCands {
-		if sameSubtitlePath(c.Path, ext) && c.Track != nil {
+		if sameSubtitleID(c.Path, ext) && c.Track != nil {
 			found = true
 		}
 	}
 	if !found {
 		t.Fatal("chosen file did not join the candidate list")
 	}
-	if got := a.subtitles[data.LocalPathKey(video)].File; !sameSubtitlePath(got, ext) {
+	if got := a.subtitles[data.LocalPathKey(video)].File; !sameSubtitleID(got, ext) {
 		t.Fatalf("chosen file was not remembered: %q", got)
 	}
 }

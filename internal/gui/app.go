@@ -15,6 +15,7 @@ import (
 
 	"github.com/xukongzangpusa/cundi/internal/data"
 	"github.com/xukongzangpusa/cundi/pkg/conf"
+	"github.com/xukongzangpusa/cundi/pkg/player"
 )
 
 // View builds the player window once. The elements stay for the life of the
@@ -294,7 +295,9 @@ func New(cfg conf.PlayerFile, log *slog.Logger, libs ...Library) *App {
 		autoPlay:      false,
 		lowLatency:    true,
 		minimizePause: true,
-		subtitleAuto:  true,
+		subtitleAuto:     true,
+		subtitleSnapshot: true,
+		subEmbeddedCache: make(map[string][]player.EmbeddedSubtitle),
 	}
 	a.dark = darkMode(a.themePref)
 	// Nothing is stored on a first run, so the interface reads the OS here;

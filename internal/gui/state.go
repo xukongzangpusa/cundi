@@ -11,6 +11,7 @@ package gui
 
 import (
 	"context"
+	"image"
 	"log/slog"
 	"sync"
 	"time"
@@ -200,9 +201,16 @@ type App struct {
 	// subtitleAuto is 自动加载字幕: a local video opens with the best caption
 	// file beside it, unless captions were turned off for that file.
 	subtitleAuto bool
+	// subtitleSnapshot is 抓图包含字幕: snapshots and paused stills composite
+	// the visible caption over the decoded frame.
+	subtitleSnapshot bool
 	// subtitleOpen and subtitleCell drive the caption picker dialog.
 	subtitleOpen bool
 	subtitleCell int
+	// subEmbeddedCache holds recently extracted embedded tracks keyed by the
+	// lowercased video path, so replaying a file does not demux it again.
+	subEmbeddedCache     map[string][]player.EmbeddedSubtitle
+	subEmbeddedCacheKeys []string
 	// seekSeconds is how far the transport's buttons and the arrow keys move a
 	// local file; zero means the 5 s default.
 	seekSeconds int
@@ -505,6 +513,8 @@ type playerCell struct {
 	// recording survives the stream dying; recording says it is running.
 	recorder  *record.Recorder
 	recording bool
+	// recSub is the sidecar .srt writer for the current recording segment.
+	recSub *recSubWriter
 	// startAt is where the file this cell plays began, so the transport shows
 	// startAt plus the player's own position; resume is where the next open is
 	// asked to begin (a resume point, a seek target, or zero). playAddr is the
@@ -558,13 +568,25 @@ type playerCell struct {
 	// subSig the signal that repaints it.
 	subVideo string
 	sub      *subtitle.Track
-	subPath  string
-	subOff   bool
-	subCands []subtitle.Candidate
-	subDelay time.Duration
-	subSize  int
-	subView  subView
-	subSig   *ui.Signal[subView]
+	// subBitmap is set when an embedded image-based subtitle track is active;
+	// subBitmapImg is the MyGo bitmap shown by the overlay, for the image in
+	// subBitmapSrc, and subImgSig publishes it to the bitmap overlay element.
+	subBitmap    *bitmapTrackState
+	subBitmapSrc *image.RGBA
+	subBitmapImg *ui.Bitmap
+	subImgSig    *ui.Signal[ui.ImageSource]
+	subPath      string
+	subOff       bool
+	subCands     []subtitle.Candidate
+	// subEmbeddedFor is the video whose embedded subtitle tracks have been
+	// extracted (or are being extracted); subEmbeddedLoading guards against
+	// launching the extraction twice.
+	subEmbeddedFor     string
+	subEmbeddedLoading bool
+	subDelay           time.Duration
+	subSize            int
+	subView            subView
+	subSig             *ui.Signal[subView]
 	// viewW and viewH are the cell's laid-out size in DIPs, read after a frame
 	// so the subtitle overlay can sit at the foot of the picture inside its
 	// letterbox.

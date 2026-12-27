@@ -6,7 +6,9 @@
 package gui
 
 import (
+	"context"
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +19,8 @@ import (
 
 	"github.com/xukongzangpusa/cundi/internal/data"
 	"github.com/xukongzangpusa/cundi/pkg/capture"
+	"github.com/xukongzangpusa/cundi/pkg/crash"
+	"github.com/xukongzangpusa/cundi/pkg/player"
 	"github.com/xukongzangpusa/cundi/pkg/subtitle"
 )
 
@@ -68,6 +72,17 @@ func subtitleSizeLevel(name string) int {
 	return subSizeMedium
 }
 
+// bitmapActiveTrack is a sentinel Track placed on a cell whose active caption
+// is an embedded bitmap stream. It has no cues (At always returns nil), so all
+// the existing "a caption is selected" checks keep working while the bitmap
+// path supplies the visible cue images.
+var bitmapActiveTrack = &subtitle.Track{}
+
+// bitmapTrackSeq gives each newly picked bitmap track a fresh generation so a
+// late cue decode from a previously picked track or video is discarded. Main
+// thread only.
+var bitmapTrackSeq uint64
+
 // subPref is one local video's stored caption choice, keyed by the lowercased
 // path data.LocalPathKey gives. An empty File with Off false means no explicit
 // pick: the automatic candidate applies while 自动加载字幕 is on.
@@ -82,9 +97,14 @@ type subPref struct {
 // offset inside the cell and its font size. It is the value of the cell's
 // signal, so the watchdog only repaints when one of them changes.
 type subView struct {
-	Text   string
-	Bottom float32
-	Size   float32
+	Text    string
+	Bottom  float32
+	Size    float32
+	Bitmap  *image.RGBA
+	BitmapX float32
+	BitmapY float32
+	BitmapW float32
+	BitmapH float32
 }
 
 // subtitleSignal returns the cell's overlay signal, making it on first use.
@@ -129,8 +149,11 @@ func (a *App) subtitlePrepare(cell *playerCell) bool {
 	// Another file: drop the old captions and start from this file's stored
 	// preference.
 	cell.subVideo = video
+	cell.subEmbeddedFor = video
+	cell.subEmbeddedLoading = false
 	cell.subCands = subtitle.Discover(video)
 	cell.sub = nil
+	cell.subBitmap = nil
 	cell.subPath = ""
 	cell.subOff = false
 	cell.subDelay = 0
@@ -148,13 +171,19 @@ func (a *App) subtitlePrepare(cell *playerCell) bool {
 		cell.subSize = subtitleSizeLevel(pref.Size)
 		cell.subOff = pref.Off
 	}
+	// Embedded tracks arrive asynchronously so a big MKV never blocks opening
+	// a window. A cached extraction applies right away.
+	if tracks, ok := a.cachedEmbedded(video); ok {
+		a.mergeEmbedded(cell, tracks, pref, stored)
+	} else if idx := a.cellIndexOf(cell); idx >= 0 {
+		a.loadEmbeddedSubtitles(idx, video)
+	}
 	if cell.subOff {
 		return true
 	}
 	if stored && pref.File != "" {
 		if idx := a.ensureSubtitleCandidate(cell, pref.File); idx >= 0 && cell.subCands[idx].Track != nil {
-			cell.sub = cell.subCands[idx].Track
-			cell.subPath = cell.subCands[idx].Path
+			setActiveSubtitle(cell, cell.subCands[idx])
 			return true
 		}
 	}
@@ -164,38 +193,238 @@ func (a *App) subtitlePrepare(cell *playerCell) bool {
 	return true
 }
 
-// ensureSubtitleCandidate finds path among the cell's candidates, parsing and
-// adding it when the operator picked a file outside the video's folder. It
-// returns -1 when the file is gone or cannot be parsed.
-func (a *App) ensureSubtitleCandidate(cell *playerCell, path string) int {
+// cellIndexOf finds a cell's index in the wall. All cell state is main-thread
+// only, so this never races with a split change.
+func (a *App) cellIndexOf(cell *playerCell) int {
+	for i := range a.playerPage.cells {
+		if &a.playerPage.cells[i] == cell {
+			return i
+		}
+	}
+	return -1
+}
+
+// cachedEmbedded returns a recent extraction result for video, if any.
+func (a *App) cachedEmbedded(video string) ([]player.EmbeddedSubtitle, bool) {
+	if a.subEmbeddedCache == nil || video == "" {
+		return nil, false
+	}
+	tracks, ok := a.subEmbeddedCache[data.LocalPathKey(video)]
+	return tracks, ok
+}
+
+// cacheEmbedded keeps the last four extraction results in memory.
+func (a *App) cacheEmbedded(video string, tracks []player.EmbeddedSubtitle) {
+	key := data.LocalPathKey(video)
+	if a.subEmbeddedCache == nil {
+		a.subEmbeddedCache = make(map[string][]player.EmbeddedSubtitle)
+	}
+	if _, ok := a.subEmbeddedCache[key]; ok {
+		return
+	}
+	a.subEmbeddedCache[key] = tracks
+	a.subEmbeddedCacheKeys = append(a.subEmbeddedCacheKeys, key)
+	for len(a.subEmbeddedCacheKeys) > 4 {
+		old := a.subEmbeddedCacheKeys[0]
+		a.subEmbeddedCacheKeys = a.subEmbeddedCacheKeys[1:]
+		delete(a.subEmbeddedCache, old)
+	}
+}
+
+// loadEmbeddedSubtitles extracts embedded text tracks off the main thread and
+// merges the result back into the cell once it is still showing the same video.
+func (a *App) loadEmbeddedSubtitles(i int, video string) {
+	if i < 0 || i >= len(a.playerPage.cells) {
+		return
+	}
+	cell := &a.playerPage.cells[i]
+	if cell.subEmbeddedLoading || cell.subEmbeddedFor != video {
+		return
+	}
+	cell.subEmbeddedLoading = true
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer crash.Recover("gui.loadEmbeddedSubtitles")
+		// Skip files too small to hold a container; also keeps test stubs
+		// with external captions from sending noise to FFmpeg's logger.
+		if st, err := os.Stat(video); err != nil || st.Size() < 256 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		tracks, _ := player.ExtractSubtitles(ctx, video)
+		a.post(func() {
+			// Wait for the demuxer's own defers so no file handle outlives
+			// the callback that publishes its result.
+			<-done
+			if i >= len(a.playerPage.cells) {
+				return
+			}
+			cell := &a.playerPage.cells[i]
+			cell.subEmbeddedLoading = false
+			if cell.subVideo != video || cell.subEmbeddedFor != video {
+				return
+			}
+			key := data.LocalPathKey(video)
+			pref, stored := a.subtitles[key]
+			a.cacheEmbedded(video, tracks)
+			a.mergeEmbedded(cell, tracks, pref, stored)
+			a.updateCellSubtitle(cell)
+			a.refreshMenu()
+			a.touchDialogs()
+			a.playerChanged()
+		})
+	}()
+}
+
+// embeddedCodecFormat maps an embedded codec name to the picker's format label.
+func embeddedCodecFormat(codec string, bitmap bool) subtitle.Format {
+	if bitmap {
+		return subtitle.FormatText
+	}
+	switch codec {
+	case "subrip":
+		return subtitle.FormatSRT
+	case "webvtt":
+		return subtitle.FormatVTT
+	case "ass", "ssa":
+		return subtitle.FormatASS
+	default:
+		return subtitle.FormatText
+	}
+}
+
+// embeddedCandidates turns FFmpeg's embedded tracks into caption candidates.
+func embeddedCandidates(tracks []player.EmbeddedSubtitle) []subtitle.Candidate {
+	var out []subtitle.Candidate
+	for _, tr := range tracks {
+		c := subtitle.Candidate{
+			Name:        tr.Title,
+			Language:    tr.Language,
+			Forced:      tr.Forced,
+			Source:      subtitle.SourceEmbedded,
+			StreamIndex: tr.Index,
+			Title:       tr.Title,
+			Default:     tr.Default,
+			CodecLabel:  tr.Codec,
+			Bitmap:      tr.Bitmap,
+			Format:      embeddedCodecFormat(tr.Codec, tr.Bitmap),
+			Err:         tr.Err,
+		}
+		if c.Name == "" {
+			c.Name = fmt.Sprintf("Track %d", tr.Index+1)
+		}
+		if tr.Bitmap {
+			// Bitmap tracks decode cues lazily around the playback position;
+			// the sentinel Track marks them selectable in the UI.
+			if tr.Err == nil {
+				c.Track = bitmapActiveTrack
+			}
+		} else if tr.Err == nil {
+			var cues []subtitle.Cue
+			for _, ec := range tr.Cues {
+				lines := subtitle.CleanLines(ec.Lines)
+				if len(lines) == 0 {
+					continue
+				}
+				cues = append(cues, subtitle.Cue{Start: ec.Start, End: ec.End, Lines: lines})
+			}
+			c.Track = subtitle.NewTrack(cues)
+			if c.Track == nil {
+				c.Err = subtitle.ErrUnsupportedFormat
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// setActiveSubtitle marks c as the cell's chosen caption, setting up the lazy
+// bitmap track state for image-based embedded streams or the parsed text Track
+// for everything else.
+func setActiveSubtitle(cell *playerCell, c subtitle.Candidate) {
+	cell.subPath = c.CandidateID()
+	cell.subOff = false
+	cell.sub = nil
+	cell.subBitmap = nil
+	if c.Source == subtitle.SourceEmbedded && c.Bitmap {
+		bitmapTrackSeq++
+		cell.sub = bitmapActiveTrack
+		cell.subBitmap = &bitmapTrackState{
+			video:       cell.subVideo,
+			streamIndex: c.StreamIndex,
+			seq:         bitmapTrackSeq,
+		}
+		return
+	}
+	cell.sub = c.Track
+}
+
+// mergeEmbedded appends embedded candidates to the cell's list, sorts the
+// merged list and restores a remembered embedded choice when one exists.
+func (a *App) mergeEmbedded(cell *playerCell, tracks []player.EmbeddedSubtitle, pref subPref, stored bool) {
+	cands := embeddedCandidates(tracks)
+	if len(cands) == 0 {
+		return
+	}
+	external := cell.subCands[:0]
+	for _, c := range cell.subCands {
+		if c.Source == subtitle.SourceExternal {
+			external = append(external, c)
+		}
+	}
+	cell.subCands = append(external, cands...)
+	subtitle.SortCandidates(cell.subCands)
+	if cell.subOff || cell.sub != nil || !a.subtitleAuto {
+		return
+	}
+	if stored && pref.File != "" && strings.HasPrefix(pref.File, "embedded:") {
+		if idx := a.ensureSubtitleCandidate(cell, pref.File); idx >= 0 && cell.subCands[idx].Track != nil {
+			setActiveSubtitle(cell, cell.subCands[idx])
+			return
+		}
+	}
+	selectSubtitleDefault(cell)
+}
+
+// ensureSubtitleCandidate finds a candidate by its ID (a path for external
+// files, a composed key for embedded tracks), parsing external files the
+// operator picked outside the video's folder. It returns -1 when unavailable.
+func (a *App) ensureSubtitleCandidate(cell *playerCell, id string) int {
 	for k := range cell.subCands {
-		if sameSubtitlePath(cell.subCands[k].Path, path) {
+		if sameSubtitleID(cell.subCands[k].CandidateID(), id) {
 			return k
 		}
 	}
-	if path == "" {
+	if id == "" || strings.HasPrefix(id, "embedded:") {
 		return -1
 	}
-	if _, err := os.Stat(path); err != nil {
+	if _, err := os.Stat(id); err != nil {
 		return -1
 	}
-	track, err := subtitle.ParseFile(path)
+	track, err := subtitle.ParseFile(id)
 	if err != nil {
 		return -1
 	}
-	format, _ := subtitle.FormatOf(path)
+	format, _ := subtitle.FormatOf(id)
 	cell.subCands = append(cell.subCands, subtitle.Candidate{
-		Path:   path,
-		Name:   filepath.Base(path),
-		Format: format,
-		Track:  track,
+		Path:        id,
+		Name:        filepath.Base(id),
+		Format:      format,
+		Track:       track,
+		Source:      subtitle.SourceExternal,
+		StreamIndex: -1,
 	})
 	return len(cell.subCands) - 1
 }
 
-// sameSubtitlePath compares two caption paths the way the platform's file
-// system does for this purpose: cleaned and case-insensitive.
-func sameSubtitlePath(a, b string) bool {
+// sameSubtitleID compares two candidate keys case-insensitively, cleaning path
+// separators for external files.
+func sameSubtitleID(a, b string) bool {
+	if a == "" || b == "" {
+		return a == b
+	}
 	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 }
 
@@ -203,16 +432,16 @@ func sameSubtitlePath(a, b string) bool {
 // order Discover sorted them, falling back to a forced one when nothing else
 // exists.
 func selectSubtitleDefault(cell *playerCell) {
-	cell.sub, cell.subPath = nil, ""
+	cell.sub, cell.subBitmap, cell.subPath = nil, nil, ""
 	for _, c := range cell.subCands {
 		if c.Track != nil && !c.Forced {
-			cell.sub, cell.subPath = c.Track, c.Path
+			setActiveSubtitle(cell, c)
 			return
 		}
 	}
 	for _, c := range cell.subCands {
 		if c.Track != nil {
-			cell.sub, cell.subPath = c.Track, c.Path
+			setActiveSubtitle(cell, c)
 			return
 		}
 	}
@@ -232,8 +461,11 @@ func (a *App) attachSubtitle(cell *playerCell) {
 // that has none; the stored preferences for the video stay.
 func (a *App) resetCellSubtitle(cell *playerCell) {
 	cell.subVideo = ""
+	cell.subEmbeddedFor = ""
+	cell.subEmbeddedLoading = false
 	cell.subCands = nil
 	cell.sub = nil
+	cell.subBitmap = nil
 	cell.subPath = ""
 	cell.subOff = false
 	cell.subDelay = 0
@@ -248,6 +480,33 @@ func (a *App) clearSubtitleView(cell *playerCell) {
 	if cell.subSig != nil {
 		cell.subSig.Set(subView{})
 	}
+	a.setSubtitleBitmapImage(cell, nil)
+	if cell.recording {
+		a.recordSubtitleCue(cell, "")
+	}
+}
+
+// setSubtitleBitmapImage converts a visible bitmap cue to a MyGo bitmap only
+// when the decoded image changes, so the 100 ms watchdog does not rebuild GPU
+// textures while a cue stays on screen.
+func (a *App) setSubtitleBitmapImage(cell *playerCell, img *image.RGBA) {
+	if img == cell.subBitmapSrc {
+		return
+	}
+	cell.subBitmapSrc = img
+	if img == nil {
+		cell.subBitmapImg = nil
+	} else {
+		cell.subBitmapImg = ui.NewBitmap(img)
+	}
+	if cell.subImgSig == nil {
+		cell.subImgSig = ui.NewSignal[ui.ImageSource](nil)
+	}
+	var src ui.ImageSource
+	if cell.subBitmapImg != nil {
+		src = cell.subBitmapImg
+	}
+	cell.subImgSig.Set(src)
 }
 
 // updateCellSubtitle recomputes the lines at the cell's current position and
@@ -257,18 +516,26 @@ func (a *App) clearSubtitleView(cell *playerCell) {
 func (a *App) updateCellSubtitle(cell *playerCell) {
 	sig := a.subtitleSignal(cell)
 	var v subView
-	if cell.sub != nil && cell.state == cellPlaying && cell.video != nil && !(cell.paused && cell.snap != nil) {
-		pos := a.localPosition(cell) + cell.subDelay
-		if pos < 0 {
-			pos = 0
-		}
-		if lines := cell.sub.At(pos); len(lines) > 0 {
-			v = a.subtitleView(cell, lines)
+	if cell.state == cellPlaying && cell.video != nil && !(cell.paused && cell.snap != nil) {
+		if cell.subBitmap != nil {
+			v = a.bitmapSubtitleView(cell)
+		} else if cell.sub != nil {
+			pos := a.localPosition(cell) + cell.subDelay
+			if pos < 0 {
+				pos = 0
+			}
+			if lines := cell.sub.At(pos); len(lines) > 0 {
+				v = a.subtitleView(cell, lines)
+			}
 		}
 	}
 	if v != cell.subView {
 		cell.subView = v
 		sig.Set(v)
+		a.setSubtitleBitmapImage(cell, v.Bitmap)
+	}
+	if cell.recording {
+		a.recordSubtitleCue(cell, v.Text)
 	}
 }
 
@@ -345,25 +612,43 @@ func (a *App) subtitleOverlay(i int) {
 	ui.Show(func() bool {
 		a.rev.player.Get()
 		v := sig.Get()
-		return v.Text != "" && cell.state == cellPlaying && cell.video != nil && !(cell.paused && cell.snap != nil)
+		return (v.Text != "" || v.Bitmap != nil) &&
+			cell.state == cellPlaying && cell.video != nil && !(cell.paused && cell.snap != nil)
 	}, func() {
-		ui.Box().Style(
-			s.Position(s.Absolute), s.Left(0), s.Right(0),
-			s.Bottom(func() float32 { return sig.Get().Bottom }),
-			s.Align(s.Center), s.Justify(s.Center),
-			s.Padding(0, 10),
-		).IgnoreInput(true).Children(func() {
-			ui.Text(func() string { return sig.Get().Text }).Style(
-				s.FontSize(func() float32 { return sig.Get().Size }),
-				s.FontWeight(600),
-				s.TextColor(s.RGBA(255, 255, 255, 0.97)),
-				ui.TextStroke(2.5, s.RGBA(0, 0, 0, 0.78)),
-				ui.TextShadow(0, 1, 4, s.RGBA(0, 0, 0, 0.85)),
-				s.TextAlign(s.Center),
-				s.MaxWidth(s.Percent(94)),
-				s.MaxLines(subMaxLines),
-				s.Ellipsis("…"),
-			)
+		// Bitmap cues keep their original position and proportions inside the
+		// letterboxed picture.
+		ui.Show(func() bool { return sig.Get().Bitmap != nil }, func() {
+			ui.Box().Style(
+				s.Position(s.Absolute),
+				s.Left(func() float32 { return sig.Get().BitmapX }),
+				s.Top(func() float32 { return sig.Get().BitmapY }),
+				s.Width(func() float32 { return sig.Get().BitmapW }),
+				s.Height(func() float32 { return sig.Get().BitmapH }),
+			).IgnoreInput(true).Children(func() {
+				if cell.subImgSig != nil {
+					ui.Image(cell.subImgSig).Style(s.Width(s.Fill), s.Height(s.Fill))
+				}
+			})
+		})
+		ui.Show(func() bool { return sig.Get().Text != "" }, func() {
+			ui.Box().Style(
+				s.Position(s.Absolute), s.Left(0), s.Right(0),
+				s.Bottom(func() float32 { return sig.Get().Bottom }),
+				s.Align(s.Center), s.Justify(s.Center),
+				s.Padding(0, 10),
+			).IgnoreInput(true).Children(func() {
+				ui.Text(func() string { return sig.Get().Text }).Style(
+					s.FontSize(func() float32 { return sig.Get().Size }),
+					s.FontWeight(600),
+					s.TextColor(s.RGBA(255, 255, 255, 0.97)),
+					ui.TextStroke(2.5, s.RGBA(0, 0, 0, 0.78)),
+					ui.TextShadow(0, 1, 4, s.RGBA(0, 0, 0, 0.85)),
+					s.TextAlign(s.Center),
+					s.MaxWidth(s.Percent(94)),
+					s.MaxLines(subMaxLines),
+					s.Ellipsis("…"),
+				)
+			})
 		})
 	})
 }
@@ -389,7 +674,7 @@ func (a *App) pickSubtitle(i, idx int) {
 		}
 		return
 	}
-	cell.sub, cell.subPath, cell.subOff = c.Track, c.Path, false
+	setActiveSubtitle(cell, c)
 	a.rememberSubtitlePref(cell)
 	a.updateCellSubtitle(cell)
 	a.refreshMenu()
@@ -404,7 +689,7 @@ func (a *App) setSubtitleOff(i int) {
 		return
 	}
 	cell := &a.playerPage.cells[i]
-	cell.sub, cell.subPath, cell.subOff = nil, "", true
+	cell.sub, cell.subBitmap, cell.subPath, cell.subOff = nil, nil, "", true
 	a.rememberSubtitlePref(cell)
 	a.updateCellSubtitle(cell)
 	a.refreshMenu()
@@ -421,7 +706,7 @@ func (a *App) useSubtitleFile(i int, path string, track *subtitle.Track) {
 	cell := &a.playerPage.cells[i]
 	idx := -1
 	for k := range cell.subCands {
-		if sameSubtitlePath(cell.subCands[k].Path, path) {
+		if sameSubtitleID(cell.subCands[k].CandidateID(), path) {
 			idx = k
 			break
 		}
@@ -429,10 +714,12 @@ func (a *App) useSubtitleFile(i int, path string, track *subtitle.Track) {
 	if idx < 0 {
 		format, _ := subtitle.FormatOf(path)
 		cell.subCands = append(cell.subCands, subtitle.Candidate{
-			Path:   path,
-			Name:   filepath.Base(path),
-			Format: format,
-			Track:  track,
+			Path:        path,
+			Name:        filepath.Base(path),
+			Format:      format,
+			Track:       track,
+			Source:      subtitle.SourceExternal,
+			StreamIndex: -1,
 		})
 		idx = len(cell.subCands) - 1
 	} else {
@@ -513,7 +800,7 @@ func (a *App) toggleSubtitleAuto() {
 				a.updateCellSubtitle(cell)
 			}
 		} else if cell.sub != nil && !(stored && (pref.Off || pref.File != "")) {
-			cell.sub, cell.subPath = nil, ""
+			cell.sub, cell.subBitmap, cell.subPath = nil, nil, ""
 			a.updateCellSubtitle(cell)
 		}
 	}
@@ -525,6 +812,14 @@ func (a *App) toggleSubtitleAuto() {
 	} else {
 		a.toast(T("msg.subtitleAutoOff"))
 	}
+}
+
+// toggleSubtitleSnapshot flips whether snapshots and paused stills include the
+// visible caption.
+func (a *App) toggleSubtitleSnapshot() {
+	a.subtitleSnapshot = !a.subtitleSnapshot
+	a.savePrefs()
+	a.touchDialogs()
 }
 
 // rememberSubtitlePref stores window i's caption choice, delay and size for its
@@ -564,6 +859,15 @@ func (a *App) rememberSubtitlePref(cell *playerCell) {
 	}
 	a.subtitles[key] = p
 	a.savePrefs()
+}
+
+// subtitleCandidateName is the display name of an external file or an embedded
+// stream (whose title may be missing).
+func subtitleCandidateName(c subtitle.Candidate) string {
+	if c.Source == subtitle.SourceEmbedded && c.Title == "" {
+		return S("sub.embeddedTrack", c.StreamIndex+1)
+	}
+	return c.Name
 }
 
 // subtitleLangLabel names a candidate's language tag in the interface language.
@@ -633,14 +937,14 @@ func (a *App) subtitleEntries(i int) []menuEntry {
 				break
 			}
 			idx, c := idx, c
-			label := subtitleLangLabel(c.Language) + " · " + c.Name
+			label := subtitleLangLabel(c.Language) + " · " + subtitleCandidateName(c)
 			disabled := c.Track == nil
 			if disabled {
 				label += " (" + T("sub.unsupported") + ")"
 			}
 			items = append(items, menuEntry{
 				label:    label,
-				checked:  cell.sub != nil && sameSubtitlePath(cell.subPath, c.Path),
+				checked:  cell.sub != nil && sameSubtitleID(cell.subPath, c.CandidateID()),
 				disabled: disabled,
 				onClick: func() {
 					a.closeCellMenu()

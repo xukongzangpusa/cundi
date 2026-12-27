@@ -944,7 +944,7 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 			}
 			cell.stream, cell.video, cell.sink = s, vp, nil
 			cell.state, cell.err = cellPlaying, nil
-			cell.paused = wasPaused
+			cell.paused = false
 			// A recording keeps running across a seek: the recorder is still
 			// open, so the new stream must be the one feeding it.
 			a.attachCellRecorder(cell)
@@ -961,11 +961,14 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 			cell.playAddr = raw
 			cell.seekSet, cell.seekDrag = false, false
 			cell.resume = target
-			if wasPaused {
-				vp.Pause()
-			}
 			// The new stream starts at the seek target: repaint the cue there.
 			a.attachSubtitle(cell)
+			if wasPaused {
+				a.composePausedStill(cell, s)
+				cell.paused = true
+				vp.Pause()
+				a.clearSubtitleView(cell)
+			}
 			// Retire the old chain only now that the new one shows a picture.
 			// VideoPlayer.Close must run on the main thread (see
 			// releasePlayerCell): a seek that closes the old decoder off-thread
@@ -1032,6 +1035,7 @@ func (a *App) toggleLocalPause(cell *playerCell) {
 	}
 	cell.resumeOnRestore = false
 	if cell.video.Playing() {
+		a.composePausedStill(cell, cell.stream)
 		cell.video.Pause()
 		cell.paused = true
 		if cell.sink != nil {
