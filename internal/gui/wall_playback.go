@@ -847,6 +847,10 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 	cell.seq++
 	seq := cell.seq
 	timeout := a.cfg.Player.Timeout.D()
+	// The reopen is a fresh stream, so it needs the same height cap the first
+	// open gave this cell; without it a seek in a multi-cell wall would decode
+	// at the source resolution.
+	wantHeight := a.videoHeightCapFor(i)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	cell.cancel = cancel
 	a.playerChanged()
@@ -870,6 +874,7 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 				capStart = cs.Start()
 				capOpts := append([]player.Option{},
 					player.WithTimeout(timeout),
+					player.WithMaxHeight(wantHeight),
 					player.WithHardwareDecode(a.cfg.Player.HardwareDecode),
 					player.WithAudioPrefill(localAudioPrefill),
 					player.WithDuration(capInfo.Duration))
@@ -878,6 +883,7 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 		} else {
 			s, err = player.Open(ctx, localFilePath(raw),
 				player.WithTimeout(timeout),
+				player.WithMaxHeight(wantHeight),
 				player.WithHardwareDecode(a.cfg.Player.HardwareDecode),
 				player.WithStart(target),
 				player.WithAudioPrefill(localAudioPrefill))
@@ -909,6 +915,9 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 			cell.stream, cell.video, cell.sink = s, vp, nil
 			cell.state, cell.err = cellPlaying, nil
 			cell.paused = wasPaused
+			// A recording keeps running across a seek: the recorder is still
+			// open, so the new stream must be the one feeding it.
+			a.attachCellRecorder(cell)
 			if img := s.Snapshot(); img != nil {
 				cell.snap = ui.NewBitmap(img)
 			}
