@@ -37,6 +37,9 @@ type Library interface {
 	GroupMembers(ctx context.Context, groupIDs []string) (map[string][]data.MediaSource, error)
 	GroupCounts(ctx context.Context) (map[string]int64, error)
 	ReplaceSlots(ctx context.Context, groupID string, slots []string) error
+	// CopySlots writes a whole layout without detaching the sources from the
+	// other groups they belong to (保存为分组); ReplaceSlots moves them.
+	CopySlots(ctx context.Context, groupID string, slots []string) error
 	AppendToGroup(ctx context.Context, groupID, sourceID string) error
 	// CopyToGroup adds a row to another group and leaves it in the ones it
 	// already sits in; AppendToGroup is 移动 and detaches the others.
@@ -131,6 +134,10 @@ func (s Store) GroupCounts(ctx context.Context) (map[string]int64, error) {
 
 func (s Store) ReplaceSlots(ctx context.Context, groupID string, slots []string) error {
 	return s.Groups.ReplaceSlots(ctx, groupID, slots)
+}
+
+func (s Store) CopySlots(ctx context.Context, groupID string, slots []string) error {
+	return s.Groups.CopySlots(ctx, groupID, slots)
 }
 
 func (s Store) AppendToGroup(ctx context.Context, groupID, sourceID string) error {

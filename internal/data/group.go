@@ -230,6 +230,44 @@ func (d *GroupDAO) ReplaceSlots(ctx context.Context, groupID string, slots []str
 	})
 }
 
+// CopySlots replaces a custom group's layout without detaching those sources
+// from the other groups they already belong to. It is what 保存为分组 uses: a
+// new group starts as a copy of the wall, not as a move that empties the
+// groups the sources came from.
+func (d *GroupDAO) CopySlots(ctx context.Context, groupID string, slots []string) error {
+	g, err := d.Get(ctx, groupID)
+	if err != nil {
+		return err
+	}
+	if g.System {
+		return errors.New("系统分组没有固定槽位")
+	}
+	return d.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&GroupSlot{}, "group_id = ?", groupID).Error; err != nil {
+			return fmt.Errorf("data: clear group slots: %w", err)
+		}
+		seen := make(map[string]struct{}, len(slots))
+		rows := make([]GroupSlot, 0, len(slots))
+		for i, sourceID := range slots {
+			if sourceID == "" {
+				continue
+			}
+			if _, dup := seen[sourceID]; dup {
+				continue
+			}
+			seen[sourceID] = struct{}{}
+			rows = append(rows, GroupSlot{GroupID: groupID, SlotIndex: i, SourceID: sourceID})
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		if err := tx.CreateInBatches(rows, 64).Error; err != nil {
+			return fmt.Errorf("data: write group slots: %w", err)
+		}
+		return nil
+	})
+}
+
 // AppendSource moves a source into a group at the first empty slot, or one past
 // the last slot when the group has no hole. It is what 移动到分组 uses from the
 // list's context menu.

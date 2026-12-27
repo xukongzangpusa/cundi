@@ -130,7 +130,7 @@ func (a *App) persistWallSlotsTo(groupID string) {
 	for len(slots) > 0 && slots[len(slots)-1] == "" {
 		slots = slots[:len(slots)-1]
 	}
-	if err := a.lib.lib.ReplaceSlots(context.Background(), groupID, slots); err != nil {
+	if err := a.lib.lib.CopySlots(context.Background(), groupID, slots); err != nil {
 		a.toast(T("err.saveGroupLayout") + message(err))
 	}
 }

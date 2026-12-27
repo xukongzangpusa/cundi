@@ -318,6 +318,47 @@ func TestGroupSlotsAreAtomicAndExclusive(t *testing.T) {
 	}
 }
 
+// CopySlots replaces one group's layout without detaching those sources from
+// the groups they already belong to, which is what 保存为分组 needs.
+func TestGroupCopySlotsKeepsOtherGroups(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	sources := NewSourceDAO(db)
+	groups := NewGroupDAO(db)
+	if err := groups.EnsureSystem(ctx); err != nil {
+		t.Fatal(err)
+	}
+	a := &MediaSource{Name: "a", URL: "http://n/a.flv", Kind: "http_flv"}
+	if err := sources.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	src, err := groups.Create(ctx, "原组")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := groups.ReplaceSlots(ctx, src.ID, []string{a.ID}); err != nil {
+		t.Fatal(err)
+	}
+	dst, err := groups.Create(ctx, "新组")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := groups.CopySlots(ctx, dst.ID, []string{"", a.ID}); err != nil {
+		t.Fatalf("CopySlots() = %v", err)
+	}
+	from, _ := groups.Slots(ctx, src.ID)
+	if len(from) != 1 || from[0] != a.ID {
+		t.Fatalf("source group slots = %v, want [a] still there", from)
+	}
+	to, _ := groups.Slots(ctx, dst.ID)
+	if len(to) != 2 || to[0] != "" || to[1] != a.ID {
+		t.Fatalf("new group slots = %v, want [\"\" a]", to)
+	}
+	if err := groups.CopySlots(ctx, GroupAllID, []string{a.ID}); err == nil {
+		t.Error("CopySlots on the all group = nil, want an error")
+	}
+}
+
 // TestLayoutRoundTrip stores, decodes and deletes a named layout.
 func TestLayoutRoundTrip(t *testing.T) {
 	db := newTestDB(t)
