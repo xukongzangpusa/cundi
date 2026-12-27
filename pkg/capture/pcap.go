@@ -8,6 +8,8 @@ package capture
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
+	"math/bits"
 )
 
 // record is one captured frame, or one raw RTP packet from an rtpdump.
@@ -354,8 +356,18 @@ func pcapngWall(high, low uint32, unitsPerSec uint64) (int64, bool) {
 	if unitsPerSec == 0 {
 		unitsPerSec = 1_000_000
 	}
-	if unitsPerSec >= 1_000_000 {
-		return int64(ts / (unitsPerSec / 1_000_000)), true
+	// Split the timestamp into whole seconds and a sub-second remainder so the
+	// microsecond conversion neither overflows uint64 nor loses precision when
+	// unitsPerSec is not a multiple of 1e6 (e.g. a binary tsresol of 2^30).
+	q, r := ts/unitsPerSec, ts%unitsPerSec
+	hi, lo := bits.Mul64(r, 1_000_000)
+	frac, _ := bits.Div64(hi, lo, unitsPerSec)
+	if q > math.MaxInt64/1_000_000 {
+		return math.MaxInt64, true
 	}
-	return int64(ts) * int64(1_000_000/unitsPerSec), true
+	us := q*1_000_000 + frac
+	if us > math.MaxInt64 {
+		return math.MaxInt64, true
+	}
+	return int64(us), true
 }
