@@ -83,6 +83,44 @@ func TestOpenFragmentedUDPRTP(t *testing.T) {
 	}
 }
 
+// A fresh first fragment with an ID already pending supersedes the old buffer.
+// Evicting the stale entry when the table fills must not delete the
+// replacement, or the datagram would be lost even though all its pieces came.
+func TestFragmentEvictionKeepsReplacement(t *testing.T) {
+	ip := make([]byte, 20, 36)
+	ip[0] = 0x45
+	binary.BigEndian.PutUint16(ip[2:4], 36)
+	ip[9] = 17
+	ip[4], ip[5] = 0x12, 0x34
+	ip = append(ip, bytes.Repeat([]byte{0xAA}, 16)...)
+	frags := fragmentIPv4(ip, 8)
+	if len(frags) != 2 {
+		t.Fatalf("got %d fragments, want 2", len(frags))
+	}
+
+	var f ipFragments
+	if out, _, _, _ := f.feed(frags[0], 0, 0, false); out != nil {
+		t.Fatal("an incomplete datagram must not be emitted")
+	}
+	// Same ID, new first fragment: replaces the buffer but leaves a stale entry.
+	if out, _, _, _ := f.feed(frags[0], 1, 0, false); out != nil {
+		t.Fatal("an incomplete datagram must not be emitted")
+	}
+	// Fill the table far enough to evict the stale entry, not the replacement.
+	for i := 0; i < maxPendingFragments-1; i++ {
+		other := append([]byte(nil), ip...)
+		binary.BigEndian.PutUint16(other[4:6], uint16(0x5000+i))
+		f.feed(fragmentIPv4(other, 8)[0], 100+i, 0, false)
+	}
+	out, _, _, _ := f.feed(frags[1], 200, 0, false)
+	if out == nil {
+		t.Fatal("evicting the stale entry dropped the replacement datagram")
+	}
+	if got, want := out[20:], ip[20:]; !bytes.Equal(got, want) {
+		t.Fatalf("reassembled payload = %x, want %x", got, want)
+	}
+}
+
 // A bare H.265 capture whose RTP timestamp clock jumps (audio/video share an
 // SSRC) must seek by the capture wall clock and land on the key frame with its
 // VPS/SPS/PPS ahead of it.

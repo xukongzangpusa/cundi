@@ -18,7 +18,16 @@ import "encoding/binary"
 // emits the complete IP datagram once the pieces cover the declared length.
 type ipFragments struct {
 	pending map[fragKey]*fragBuf
-	keys    []fragKey // insertion order, for evicting stale incomplete datagrams
+	// keys keeps the insertion order of pending datagrams for eviction. Each
+	// entry remembers the buffer generation it belongs to: a later first
+	// fragment with the same ID replaces the buffer, and the stale entry must
+	// not delete the replacement when it reaches the front.
+	keys []fragKeyEntry
+}
+
+type fragKeyEntry struct {
+	key   fragKey
+	order int
 }
 
 type fragKey struct {
@@ -84,11 +93,13 @@ func (f *ipFragments) feed(l3 []byte, order int, wall int64, hasWall bool) ([]by
 			hasWall: hasWall,
 		}
 		f.pending[key] = b
-		f.keys = append(f.keys, key)
+		f.keys = append(f.keys, fragKeyEntry{key: key, order: order})
 		if len(f.keys) > maxPendingFragments {
 			stale := f.keys[0]
 			f.keys = f.keys[1:]
-			delete(f.pending, stale)
+			if cur := f.pending[stale.key]; cur != nil && cur.order == stale.order {
+				delete(f.pending, stale.key)
+			}
 		}
 	} else if b == nil {
 		return nil, 0, 0, false
