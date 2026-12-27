@@ -8,6 +8,7 @@ package gui
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -42,8 +43,11 @@ func (a *App) closeRecordDirDialog() {
 // applyRecordDirDialog 校验后存储文件夹：空字段是有效选择（exe 旁默认目录），
 // 填写的必须可创建——错字不能把录像送进一个永远不存在的目录。
 func (a *App) applyRecordDirDialog() {
-	choice := filepath.Clean(a.recordDirText)
+	// An empty field is the default folder, not the process working directory:
+	// filepath.Clean("") would answer "." and send recordings to a relative path.
+	choice := strings.TrimSpace(a.recordDirText)
 	if choice != "" {
+		choice = filepath.Clean(choice)
 		if err := os.MkdirAll(choice, 0o755); err != nil {
 			a.recordDirErr = choice
 			a.toast(T("dialog.recordDirFailed") + err.Error())
