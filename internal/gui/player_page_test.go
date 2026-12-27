@@ -323,6 +323,22 @@ func TestPlayerSplitAndClear(t *testing.T) {
 	}
 }
 
+// TestApplyLayoutClampsInspectors proves loading a layout with fewer slots
+// moves open inspector windows onto a surviving cell, matching setPlayerSplit.
+func TestApplyLayoutClampsInspectors(t *testing.T) {
+	a := playerPage()
+	a.setPlayerSplit(9)
+	a.streamInfo.cell = 8
+	a.propsCell = 7
+	a.applyLayout(data.Layout{Split: 4}, nil)
+	if a.playerPage.split != 4 {
+		t.Fatalf("split = %d, want 4", a.playerPage.split)
+	}
+	if a.streamInfo.cell != 3 || a.propsCell != 3 {
+		t.Fatalf("inspectors = (%d, %d), want (3, 3)", a.streamInfo.cell, a.propsCell)
+	}
+}
+
 // TestPlayerPlayRejects checks the address bar refuses what it cannot pull before
 // touching the network or the audio device.
 func TestPlayerPlayRejects(t *testing.T) {

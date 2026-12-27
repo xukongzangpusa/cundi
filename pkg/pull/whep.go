@@ -98,14 +98,19 @@ func openWHEPSignal(ctx context.Context, target string, o Options) (*Stream, err
 	if err != nil {
 		return nil, fmt.Errorf("pull: create WebRTC session failed: %w", err)
 	}
-	keep := false
 	stop := make(chan struct{})
+	// release owns cleanup up to the point where the returned Stream takes
+	// over; it is replaced rather than stacked so stop/pc are closed once.
+	var release func()
 	defer func() {
-		if !keep {
-			close(stop)
-			_ = pc.Close()
+		if release != nil {
+			release()
 		}
 	}()
+	release = func() {
+		close(stop)
+		_ = pc.Close()
+	}
 
 	for _, kind := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeVideo, webrtc.RTPCodecTypeAudio} {
 		if _, err := pc.AddTransceiverFromKind(kind, webrtc.RTPTransceiverInit{
@@ -214,7 +219,9 @@ func openWHEPSignal(ctx context.Context, target string, o Options) (*Stream, err
 		close(stop)
 		_ = pc.Close()
 	})
-	keep = true
+	// st owns pc/stop from here on: if the media wait fails, Close must run
+	// before returning, otherwise the PeerConnection and its goroutines leak.
+	release = func() { _ = st.Close() }
 
 	var videoTrack, audioTrack *webrtc.TrackRemote
 	collect := func(track *webrtc.TrackRemote) {
@@ -305,6 +312,7 @@ waitMedia:
 			}
 		}
 	}()
+	release = nil
 	return st, nil
 }
 

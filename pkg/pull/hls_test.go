@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xukongzangpusa/cundi/pkg/crash"
 	"github.com/xukongzangpusa/cundi/pkg/player"
 )
 
@@ -336,4 +338,27 @@ func TestPlayerContinuesAcrossPTSReset(t *testing.T) {
 	if frames < single*2 {
 		t.Fatalf("decoded %d frames across the PTS reset, want %d (two copies)", frames, single*2)
 	}
+}
+
+// TestFollowHLSRecoversPanic proves a panic inside the follower goroutine is
+// contained by crash.Recover and closes the pipe, rather than taking down the
+// whole player process.
+func TestFollowHLSRecoversPanic(t *testing.T) {
+	crash.SetLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer crash.SetLogger(nil)
+	pr, pw := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		followHLS(context.Background(), nil, nil, pw, "", nil, 0)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("followHLS did not return after a panic")
+	}
+	if _, err := io.ReadAll(pr); err != nil {
+		t.Fatalf("pipe read after panic = %v, want EOF", err)
+	}
+	_ = pr.Close()
 }

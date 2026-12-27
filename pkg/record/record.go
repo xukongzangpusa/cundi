@@ -166,15 +166,17 @@ func freeEvent(ev recEvent) {
 // video frame is preferred: a key frame is the only clean start for the file
 // that comes after the gap. Audio frames go next — losing one is a brief
 // silence — and a key video frame only if nothing else is available. Parameter
-// reports and cut markers are excluded: neither may be lost. If a queue made
-// only of those two kinds ever occurs, make room for the new event anyway by
-// giving up the oldest report — a dropped report is a far smaller evil than
+// reports are excluded, and a cut marker on a candidate is preserved by
+// enqueue, which transfers it to the following event. If a queue made only of
+// parameter reports ever occurs, make room for the new event anyway by giving
+// up the oldest report — a dropped report is a far smaller evil than
 // deadlocking the writer.
 //
 // dropIndex 选出背压时要牺牲的队列项，从头搜索，因此优先丢最旧的合格包。非关键
 // 视频帧优先：关键帧是缺口之后新文件唯一干净的起点。其次是音频帧（丢一帧只是
-// 短暂静音），最后才是关键视频帧。参数报告与切标记不可丢；若队列真的只剩这两类，
-// 仍要让出新事件的位置——丢一份报告远好过让写入器停摆。
+// 短暂静音），最后才是关键视频帧。参数报告不可丢；候选事件上的切标记由 enqueue
+// 转移到后继项，因此也不会消失。若队列真的只剩参数报告，仍要让出新事件的位置——
+// 丢一份报告远好过让写入器停摆。
 func dropIndex(q []recEvent) int {
 	for i := range q {
 		if q[i].kind == evVideo && q[i].pkt != nil &&
@@ -207,10 +209,11 @@ func dropIndex(q []recEvent) int {
 // existing "drop non-sync samples until a keyframe arrives" rule in
 // handlePacket does that — and never inherits a broken reference chain.
 //
-// Parameter reports and cut markers are never sacrificed: losing a report
-// would mislabel every packet behind it, and losing a cut would fuse two
-// discontinuous spans into one file. A packet is chosen in this order: the
-// oldest non-key video frame, then an audio frame, then a key video frame —
+// Parameter reports are never sacrificed: losing a report would mislabel every
+// packet behind it. A cut marker on the dropped event is transferred to the
+// event after it, so a gap always stays a clean file boundary. A packet is
+// chosen in this order: the oldest non-key video frame, then an audio frame,
+// then a key video frame —
 // a key frame is the only place a new file can start cleanly, so it is the
 // last thing thrown away.
 //
@@ -223,9 +226,9 @@ func dropIndex(q []recEvent) int {
 // 从自身首个关键帧起——handlePacket 里"关键帧之前丢弃非同步样本"的既有规则负责
 // 这一点——不会继承断掉的参考链。
 //
-// 参数报告与切文件标记永不牺牲：丢了报告会让后续所有包贴错参数，丢了标记会把
-// 两段不连续的数据缝进同一文件。包的选择顺序：最旧的非关键视频帧 → 音频帧 →
-// 关键视频帧——关键帧是新文件唯一干净的起点，所以最后才丢。
+// 参数报告永不牺牲：丢了报告会让后续所有包贴错参数；若被丢事件带切文件标记，
+// 标记会转移给后继项，两段不连续的数据不会缝进同一文件。包的选择顺序：最旧的
+// 非关键视频帧 → 音频帧 → 关键视频帧——关键帧是新文件唯一干净的起点，所以最后才丢。
 //
 // 队列与停止标志共用 qMu，因此写入器开始最终排空后不会再有事件入队——包既不会
 // 泄漏在那里，也不会被释放两次。

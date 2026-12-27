@@ -273,7 +273,10 @@ func (a *App) openPlayerCell(i int) {
 		}
 		a.post(func() {
 			if cell.seq != seq {
-				go func() { _ = s.Close() }()
+				go func() {
+					defer crash.Recover("gui.closeStaleStream")
+					_ = s.Close()
+				}()
 				if sink != nil {
 					_ = sink.Close()
 				}
@@ -902,12 +905,18 @@ func (a *App) reopenLocalCell(i int, target time.Duration) {
 		}
 		a.post(func() {
 			if cell.seq != seq {
-				go func() { _ = s.Close() }()
+				go func() {
+					defer crash.Recover("gui.closeStaleSeekStream")
+					_ = s.Close()
+				}()
 				return
 			}
 			vp, verr := ui.NewVideoPlayer(s)
 			if verr != nil {
-				go func() { _ = s.Close() }()
+				go func() {
+					defer crash.Recover("gui.closeFailedSeekStream")
+					_ = s.Close()
+				}()
 				a.toast(T("err.seekFailed") + message(verr))
 				a.playerChanged()
 				return

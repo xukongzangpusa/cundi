@@ -187,6 +187,14 @@ func (a *App) applyLayout(l data.Layout, slots []string) {
 			break
 		}
 	}
+	// Open inspectors must follow the new split, just as setPlayerSplit does;
+	// loading a smaller layout must not leave them pointing at a retired slot.
+	if a.streamInfo.cell >= split {
+		a.streamInfo.cell = split - 1
+	}
+	if a.propsCell >= split {
+		a.propsCell = split - 1
+	}
 	for i := 0; i < len(st.cells); i++ {
 		a.stopPlayerCell(i)
 		cell := &st.cells[i]

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/xukongzangpusa/cundi/pkg/crash"
 )
 
 // hlsSegment is one media segment, its media sequence number and its declared
@@ -118,6 +120,7 @@ func openHLS(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 // followed instead of ignored. Transient HTTP failures are retried too: a single
 // 5xx or a segment the window just dropped must not end a live stream.
 func followHLS(ctx context.Context, plClient, segClient *http.Client, pw *io.PipeWriter, mediaURL string, pl *hlsPlaylist, next int) {
+	defer crash.Recover("pull.hls.follow")
 	defer pw.Close()
 	for {
 		for _, seg := range pl.segments {

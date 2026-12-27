@@ -6,11 +6,15 @@ package pull
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pion/webrtc/v4"
 )
 
 func TestWHEPTargets(t *testing.T) {
@@ -205,5 +209,89 @@ func TestWHEPPostRefusesStatus(t *testing.T) {
 	}
 	if !status.Permanent() {
 		t.Error("a 404 was not marked permanent")
+	}
+}
+
+// TestWHEPNoMediaClosesSession drives a real in-process WHEP answerer that
+// negotiates ICE/DTLS but sends no media. When openWHEPSignal gives up waiting
+// for video, it must close its PeerConnection; otherwise every live reconnect
+// leaks a connection and its ICE/DTLS goroutines.
+func TestWHEPNoMediaClosesSession(t *testing.T) {
+	api, err := whepAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverPC := make(chan *webrtc.PeerConnection, 1)
+	closed := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		offer, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		pc, err := api.NewPeerConnection(webrtc.Configuration{})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+			if state == webrtc.PeerConnectionStateClosed || state == webrtc.PeerConnectionStateFailed {
+				select {
+				case <-closed:
+				default:
+					close(closed)
+				}
+			}
+		})
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{
+			Type: webrtc.SDPTypeOffer, SDP: string(offer),
+		}); err != nil {
+			_ = pc.Close()
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		answer, err := pc.CreateAnswer(nil)
+		if err != nil {
+			_ = pc.Close()
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := pc.SetLocalDescription(answer); err != nil {
+			_ = pc.Close()
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		select {
+		case <-webrtc.GatheringCompletePromise(pc):
+		case <-time.After(3 * time.Second):
+		}
+		select {
+		case serverPC <- pc:
+		default:
+			_ = pc.Close()
+		}
+		w.Header().Set("Content-Type", "application/sdp")
+		_, _ = w.Write([]byte(pc.LocalDescription().SDP))
+	}))
+	defer srv.Close()
+	defer func() {
+		select {
+		case pc := <-serverPC:
+			_ = pc.Close()
+		default:
+		}
+	}()
+
+	st, err := openWHEPSignal(context.Background(), srv.URL, Options{Timeout: 2 * time.Second})
+	if !errors.Is(err, ErrBadStream) {
+		t.Fatalf("openWHEPSignal = (%v, %v), want ErrBadStream", st, err)
+	}
+	if st != nil {
+		t.Fatal("openWHEPSignal returned a stream on error")
+	}
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("WHEP peer connection was not closed after no-media timeout")
 	}
 }
