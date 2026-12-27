@@ -26,6 +26,10 @@ type hlsSegment struct {
 	url string
 	seq int
 	dur time.Duration
+	// disc marks the first segment after an #EXT-X-DISCONTINUITY tag: its
+	// timestamps start a new timeline, so a live-edge resume must not sum
+	// durations or skip across this boundary.
+	disc bool
 }
 
 // hlsBacklogMax is the most stream time a live playlist may keep queued ahead
@@ -251,7 +255,9 @@ func downloadSegment(ctx context.Context, client *http.Client, rawURL string, w 
 // media sequence, target duration, end list and segment URIs, plus master
 // playlist variants. Alternative audio renditions (EXT-X-MEDIA TYPE=AUDIO) are
 // muxed into the segments by every node this desktop talks to; a playlist that
-// separates them would play without sound, not fail.
+// separates them would play without sound, not fail. Encrypted playlists
+// (EXT-X-KEY with a METHOD other than NONE) are refused as unsupported, and
+// EXT-X-DISCONTINUITY is remembered on the segment that starts the new timeline.
 func parsePlaylist(baseURL string, body []byte) (*hlsPlaylist, error) {
 	base, err := url.Parse(baseURL)
 	if err != nil {
@@ -262,8 +268,9 @@ func parsePlaylist(baseURL string, body []byte) (*hlsPlaylist, error) {
 	seq := 0
 	wantVariant := false
 	// EXTINF names the segment that follows it, so the value is held until the
-	// URI line arrives.
+	// URI line arrives. A discontinuity tag likewise marks the next segment.
 	nextDur := time.Duration(0)
+	nextDisc := false
 	for _, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(strings.TrimSuffix(raw, "\r"))
 		if line == "" {
@@ -293,6 +300,19 @@ func parsePlaylist(baseURL string, body []byte) (*hlsPlaylist, error) {
 				pl.end = true
 			case strings.HasPrefix(line, "#EXT-X-MAP"):
 				pl.hasMap = true
+			case strings.HasPrefix(line, "#EXT-X-KEY:"):
+				// Encrypted segments cannot be decrypted here (the player
+				// expects plain MPEG-TS), so refuse the stream up front the
+				// same way fMP4-packaged HLS is refused.
+				method, ok := hlsAttr(line, "METHOD")
+				if !ok || !strings.EqualFold(method, "NONE") {
+					if !ok || method == "" {
+						method = "unknown"
+					}
+					return nil, fmt.Errorf("%w (encrypted HLS: %s)", ErrUnsupported, method)
+				}
+			case line == "#EXT-X-DISCONTINUITY":
+				nextDisc = true
 			}
 			continue
 		}
@@ -306,11 +326,40 @@ func parsePlaylist(baseURL string, body []byte) (*hlsPlaylist, error) {
 			wantVariant = false
 			continue
 		}
-		pl.segments = append(pl.segments, hlsSegment{url: resolved, seq: seq, dur: nextDur})
+		pl.segments = append(pl.segments, hlsSegment{url: resolved, seq: seq, dur: nextDur, disc: nextDisc})
 		nextDur = 0
+		nextDisc = false
 		seq++
 	}
 	return pl, nil
+}
+
+// hlsAttr reads one NAME=VALUE attribute out of an HLS tag's attribute list,
+// stripping the quotes around a quoted string value.
+func hlsAttr(line, name string) (string, bool) {
+	i := strings.IndexByte(line, ':')
+	if i < 0 {
+		return "", false
+	}
+	list := line[i+1:]
+	for len(list) > 0 {
+		part := list
+		if j := strings.IndexByte(list, ','); j >= 0 {
+			part, list = list[:j], list[j+1:]
+		} else {
+			list = ""
+		}
+		eq := strings.IndexByte(part, '=')
+		if eq < 0 || !strings.EqualFold(strings.TrimSpace(part[:eq]), name) {
+			continue
+		}
+		v := strings.TrimSpace(part[eq+1:])
+		if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+			v = v[1 : len(v)-1]
+		}
+		return v, true
+	}
+	return "", false
 }
 
 // hlsLiveStart answers the sequence number the follower should resume at so the
@@ -343,6 +392,11 @@ func hlsLiveStart(segments []hlsSegment, next int, max time.Duration) int {
 		}
 		total += d
 		keep = segments[i].seq
+		if segments[i].disc {
+			// Everything before this segment belongs to the previous timeline;
+			// resuming there would stitch two epochs together, so stop here.
+			break
+		}
 	}
 	return keep
 }

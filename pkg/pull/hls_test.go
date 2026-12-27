@@ -215,6 +215,75 @@ func TestHLSLiveStartKeepsTheNewestSegments(t *testing.T) {
 	}
 }
 
+// TestHLSRejectsEncryptedPlaylist: AES-128 segments are ciphertext the player
+// cannot decode, so the playlist must fail as unsupported instead of being fed
+// through as if it were plain TS.
+func TestHLSRejectsEncryptedPlaylist(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n"+
+			"#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:1.0,\n/seg/0.ts\n#EXT-X-ENDLIST\n")
+	}))
+	defer srv.Close()
+	_, err := Open(context.Background(), srv.URL+"/live.m3u8", WithTimeout(5*time.Second))
+	if !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("Open err = %v, want ErrUnsupported", err)
+	}
+}
+
+// TestHLSAcceptsKeyMethodNone: METHOD=NONE means the segments stay in the clear.
+func TestHLSAcceptsKeyMethodNone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/seg/") {
+			fmt.Fprint(w, "[clear]")
+			return
+		}
+		fmt.Fprint(w, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n"+
+			"#EXT-X-KEY:METHOD=NONE\n#EXTINF:1.0,\n/seg/0.ts\n#EXT-X-ENDLIST\n")
+	}))
+	defer srv.Close()
+	st, err := Open(context.Background(), srv.URL+"/live.m3u8", WithTimeout(5*time.Second))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+	got, err := io.ReadAll(st)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(got) != "[clear]" {
+		t.Fatalf("stream = %q, want [clear]", got)
+	}
+}
+
+// TestHLSDiscDoesNotCrossDiscontinuity: a discontinuity starts a new timeline,
+// so the live-edge resume must stop at its first segment instead of summing
+// durations or skipping across the seam.
+func TestHLSDiscDoesNotCrossDiscontinuity(t *testing.T) {
+	pl, err := parsePlaylist("http://example.com/live.m3u8", []byte(
+		"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n"+
+			"#EXTINF:1.0,\n/a.ts\n#EXTINF:1.0,\n/b.ts\n"+
+			"#EXT-X-DISCONTINUITY\n#EXTINF:1.0,\n/c.ts\n#EXTINF:1.0,\n/d.ts\n"))
+	if err != nil {
+		t.Fatalf("parsePlaylist: %v", err)
+	}
+	if len(pl.segments) != 4 || pl.segments[2].disc != true || pl.segments[3].disc != false {
+		t.Fatalf("disc flags = %+v, want only segment 2 marked", pl.segments)
+	}
+	if got := hlsLiveStart(pl.segments, 0, 6*time.Second); got != 2 {
+		t.Fatalf("live start = %d, want 2 (first segment of the new epoch)", got)
+	}
+	// A discontinuity tag with a suffix (DISCONTINUITY-SEQUENCE) is a different
+	// tag and must not mark the next segment.
+	pl, err = parsePlaylist("http://example.com/live.m3u8", []byte(
+		"#EXTM3U\n#EXT-X-DISCONTINUITY-SEQUENCE:3\n#EXTINF:1.0,\n/a.ts\n"))
+	if err != nil {
+		t.Fatalf("parsePlaylist: %v", err)
+	}
+	if len(pl.segments) != 1 || pl.segments[0].disc {
+		t.Fatalf("disc flags = %+v, want none marked", pl.segments)
+	}
+}
+
 // TestPlayerContinuesAcrossPTSReset feeds the player two copies of the same TS
 // segment, so every timestamp restarts at its beginning. That is what a
 // restarting HLS source looks like, and the decoder must keep producing frames
