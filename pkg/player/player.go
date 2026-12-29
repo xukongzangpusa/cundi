@@ -157,14 +157,18 @@ const (
 // opened it. The reusable picture buffer is safe because MyGo copies every frame
 // it is handed before asking for the next.
 type Stream struct {
-	url     string
-	format  string
-	input   io.ReadCloser
+	url    string
+	format string
+	input  io.ReadCloser
 	// readErr holds an error that came back alongside bytes from input.Read.
 	// go-astiav's AVIO callback drops the byte count when a read reports both
 	// data and an error, so readSource keeps the error for the next call.
 	readErr error
-	timeout time.Duration
+	// sourceErr remembers the last non-EOF error from input.Read. go-astiav
+	// maps any error other than io.EOF to AVERROR_UNKNOWN and discards its
+	// text, so readPacket and probe include it in the error they report.
+	sourceErr error
+	timeout   time.Duration
 	// maxHeight is read by the decoder goroutine and written by the main thread
 	// when the grid resizes, so it is atomic rather than a plain int.
 	maxHeight atomic.Int32

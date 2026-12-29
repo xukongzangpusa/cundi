@@ -58,6 +58,9 @@ func TestLoadPlayerFillsDefaults(t *testing.T) {
 	if !got.Player.HardwareDecode {
 		t.Error("HardwareDecode = false, want the default true")
 	}
+	if got.Player.RTSPTransport != "tcp" {
+		t.Errorf("RTSPTransport = %q, want tcp", got.Player.RTSPTransport)
+	}
 	if got.Database.Driver != "sqlite" {
 		t.Errorf("Driver = %q, want sqlite", got.Database.Driver)
 	}
@@ -78,6 +81,7 @@ func TestLoadPlayerRejects(t *testing.T) {
 		"reconnect order": "player:\n  reconnect_min: 10s\n  reconnect_max: 5s\n",
 		"reconnect cap":   "player:\n  reconnect_min: 1s\n  reconnect_max: 10m\n",
 		"max streams":     "player:\n  max_streams: 300\n",
+		"rtsp transport":  "player:\n  rtsp_transport: http\n",
 		"idle over open":  "database:\n  max_open_conns: 2\n  max_idle_conns: 3\n",
 	}
 	for name, body := range cases {
@@ -108,6 +112,31 @@ func TestLoadPlayerAcceptsColourLooks(t *testing.T) {
 		}
 		if got.UI.Theme != theme {
 			t.Errorf("%s: Theme = %q", theme, got.UI.Theme)
+		}
+	}
+}
+
+// TestLoadPlayerRTSPTransport keeps the RTSP transport switch loadable from YAML
+// and canonicalized before it reaches the puller.
+func TestLoadPlayerRTSPTransport(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", "tcp"},
+		{"player:\n  rtsp_transport: tcp\n", "tcp"},
+		{"player:\n  rtsp_transport: UDP\n", "udp"},
+		{"player:\n  rtsp_transport: ' Tcp '\n", "tcp"},
+	}
+	for _, tc := range cases {
+		path := filepath.Join(t.TempDir(), "transport.yaml")
+		write(t, path, tc.in)
+		got, err := LoadPlayer(path)
+		if err != nil {
+			t.Fatalf("LoadPlayer(%q) = %v", tc.in, err)
+		}
+		if got.Player.RTSPTransport != tc.want {
+			t.Errorf("LoadPlayer(%q) RTSPTransport = %q, want %q", tc.in, got.Player.RTSPTransport, tc.want)
 		}
 	}
 }

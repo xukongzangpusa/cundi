@@ -62,8 +62,9 @@ _摄像头画面为公开报道中的真实监控截图，此处仅用于演示�
 
 - **HLS 只支持 TS 分片。** 出现 `#EXT-X-MAP`（fMP4）直接拒绝，不会静默当作
   可播；直播从最后一个分片接入，单个分片失败跳过而不终止整路。
-- **RTSP 默认 TCP。** 只有显式加 `?transport=udp` 才走 UDP，`rtsps://` 始终
-  TCP；只 Setup 实际选中的音视频轨道。
+- **RTSP 默认 TCP。** 在 `configs/cundi.yaml` 设置 `player.rtsp_transport: udp`
+  可把默认改为 UDP；单个地址上的 `?transport=udp` / `?transport=tcp` 优先级
+  更高，`rtsps://` 始终 TCP；只 Setup 实际选中的音视频轨道。
 - **RTMP 地址：** 路径首段是 app，其余（含查询串）是流名；默认端口
   1935 / 1936。
 - HTTP 4xx/5xx 一律作为错误上报，错误页不会被当成视频喂给解码器。

@@ -69,8 +69,10 @@ RTSP) or passed through as **MPEG-TS** (HLS) before the decoder sees a byte.
 - **HLS is TS-only.** A playlist with `#EXT-X-MAP` (fMP4) is refused instead of
   played silently. Live playlists join at the last segment; a failed segment is
   skipped without ending the stream.
-- **RTSP defaults to TCP.** Only an explicit `?transport=udp` switches to UDP;
-  `rtsps://` is always TCP. Only the selected tracks are set up.
+- **RTSP defaults to TCP.** Set `player.rtsp_transport: udp` in
+  `configs/cundi.yaml` to switch the default to UDP; an explicit
+  `?transport=udp` / `?transport=tcp` on an address overrides the config for that
+  stream, and `rtsps://` is always TCP. Only the selected tracks are set up.
 - **RTMP addresses:** the first path segment is the app, everything after it
   (query string included) is the stream name. Default ports 1935 / 1936.
 - HTTP 4xx/5xx answers are surfaced as errors; an HTML error page is never fed

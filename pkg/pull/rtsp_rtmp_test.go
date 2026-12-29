@@ -135,33 +135,60 @@ func TestFLVMuxerAVCSequenceHeader(t *testing.T) {
 	}
 }
 
-// TestRTSPTarget checks the transport parameter is understood and removed before
+// TestRTSPTarget checks the configured default, the per-address override and
+// rtsps's TLS constraint, and that the transport parameter is removed before
 // the address reaches the server.
 func TestRTSPTarget(t *testing.T) {
 	cases := []struct {
-		in   string
-		udp  bool
-		want string
+		in       string
+		fallback string
+		udp      bool
+		want     string
 	}{
-		{"rtsp://cam/live", false, "rtsp://cam/live"},
-		{"rtsp://cam/live?transport=udp", true, "rtsp://cam/live"},
-		{"rtsp://cam/live?transport=TCP", false, "rtsp://cam/live"},
-		{"rtsps://cam/live?transport=udp", false, "rtsps://cam/live"},
+		{"rtsp://cam/live", "", false, "rtsp://cam/live"},
+		{"rtsp://cam/live", "tcp", false, "rtsp://cam/live"},
+		{"rtsp://cam/live", "udp", true, "rtsp://cam/live"},
+		{"rtsp://cam/live?transport=udp", "", true, "rtsp://cam/live"},
+		{"rtsp://cam/live?transport=udp", "tcp", true, "rtsp://cam/live"},
+		{"rtsp://cam/live?transport=TCP", "udp", false, "rtsp://cam/live"},
+		{"rtsp://cam/live?channel=1&transport=UDP&subtype=1", "tcp", true, "rtsp://cam/live?channel=1&subtype=1"},
+		{"rtsps://cam/live", "udp", false, "rtsps://cam/live"},
+		{"rtsps://cam/live?transport=udp", "udp", false, "rtsps://cam/live"},
 	}
 	for _, tc := range cases {
-		got, proto, err := rtspTarget(tc.in)
+		got, proto, err := rtspTarget(tc.in, tc.fallback)
 		if err != nil {
-			t.Fatalf("rtspTarget(%q): %v", tc.in, err)
+			t.Fatalf("rtspTarget(%q, %q): %v", tc.in, tc.fallback, err)
 		}
 		if (proto == gortsplib.ProtocolUDP) != tc.udp {
-			t.Errorf("rtspTarget(%q) udp = %v, want %v", tc.in, proto == gortsplib.ProtocolUDP, tc.udp)
+			t.Errorf("rtspTarget(%q, %q) udp = %v, want %v", tc.in, tc.fallback, proto == gortsplib.ProtocolUDP, tc.udp)
 		}
 		if got != tc.want {
-			t.Errorf("rtspTarget(%q) = %q, want %q", tc.in, got, tc.want)
+			t.Errorf("rtspTarget(%q, %q) = %q, want %q", tc.in, tc.fallback, got, tc.want)
 		}
 	}
-	if _, _, err := rtspTarget("http://cam/live"); err == nil {
+	if _, _, err := rtspTarget("http://cam/live", "tcp"); err == nil {
 		t.Error("rtspTarget accepted an HTTP address")
+	}
+}
+
+// TestWithRTSPTransport pins the pull option normalization so a configuration
+// value can be handed straight through from pkg/conf.
+func TestWithRTSPTransport(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"", "tcp"},
+		{"tcp", "tcp"},
+		{" UDP ", "udp"},
+		{"HTTP", "tcp"},
+	} {
+		var o Options
+		WithRTSPTransport(tc.in)(&o)
+		if o.RTSPTransport != tc.want {
+			t.Errorf("WithRTSPTransport(%q) = %q, want %q", tc.in, o.RTSPTransport, tc.want)
+		}
 	}
 }
 
@@ -666,6 +693,141 @@ func TestOpenRTSPPullsH264AAC(t *testing.T) {
 	wg.Wait()
 }
 
+// droppingHandler closes the first few PLAY connections so openRTSP has to
+// replace them on the same pipe, as Puwell/EasyNVR relays do every few seconds.
+type droppingHandler struct {
+	*rtspTestHandler
+	mu      sync.Mutex
+	plays   int
+	dropFor int
+}
+
+func (h *droppingHandler) OnPlay(ctx *gortsplib.ServerHandlerOnPlayCtx) (*base.Response, error) {
+	h.mu.Lock()
+	h.plays++
+	drop := h.plays <= h.dropFor
+	h.mu.Unlock()
+	res, err := h.rtspTestHandler.OnPlay(ctx)
+	if drop {
+		go func() {
+			time.Sleep(250 * time.Millisecond)
+			ctx.Conn.Close()
+		}()
+	}
+	return res, err
+}
+
+// TestOpenRTSPReconnectsTransparently proves a server that drops the RTSP
+// connection repeatedly does not terminate the FLV byte stream: the muxer
+// re-emits its sequence headers and keeps tag timestamps monotonic, so FFmpeg
+// can go on decoding without the wall ever seeing a disconnect.
+func TestOpenRTSPReconnectsTransparently(t *testing.T) {
+	forma := &format.H264{PayloadTyp: 96, SPS: testSPS, PPS: testPPS, PacketizationMode: 1}
+	videoMedi := &description.Media{Type: description.MediaTypeVideo, Formats: []format.Format{forma}}
+	audioForma := &format.G711{PayloadTyp: 97, MULaw: false, SampleRate: 8000, ChannelCount: 1}
+	audioMedi := &description.Media{Type: description.MediaTypeAudio, Formats: []format.Format{audioForma}}
+
+	srv := &gortsplib.Server{Handler: &droppingHandler{
+		rtspTestHandler: &rtspTestHandler{}, dropFor: 2,
+	}}
+	srv.RTSPAddress = freeAddr(t)
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	h := srv.Handler.(*droppingHandler)
+	h.stream = &gortsplib.ServerStream{
+		Server: srv,
+		Desc:   &description.Session{Medias: []*description.Media{videoMedi, audioMedi}},
+	}
+	if err := h.stream.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := openRTSP(context.Background(), "rtsp://"+srv.RTSPAddress+"/live/reconnect",
+		Options{Timeout: 3 * time.Second})
+	if err != nil {
+		t.Fatalf("openRTSP: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		enc := &rtph264.Encoder{PayloadType: 96, PacketizationMode: 1}
+		if err := enc.Init(); err != nil {
+			return
+		}
+		for i := 0; i < 200; i++ {
+			pkts, err := enc.Encode([][]byte{testSPS, testPPS, testIDR})
+			if err != nil {
+				return
+			}
+			for _, pkt := range pkts {
+				pkt.Timestamp = uint32(i * 3600)
+				_ = h.stream.WritePacketRTP(videoMedi, pkt)
+			}
+			_ = h.stream.WritePacketRTP(audioMedi, &rtp.Packet{
+				Header: rtp.Header{
+					Version:        2,
+					PayloadType:    97,
+					SequenceNumber: uint16(i),
+					Timestamp:      uint32(i * 160),
+					SSRC:           0x1234,
+				},
+				Payload: bytes.Repeat([]byte{0xD5}, 160),
+			})
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	// Read until three sessions have been played (two drops + one survivor).
+	buf := make([]byte, 0, 65536)
+	chunk := make([]byte, 4096)
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		h.mu.Lock()
+		plays := h.plays
+		h.mu.Unlock()
+		if plays >= 3 && len(buf) > 12000 {
+			break
+		}
+		n, err := st.Read(chunk)
+		if err != nil {
+			t.Fatalf("FLV pipe closed during reconnect: %v", err)
+		}
+		buf = append(buf, chunk[:n]...)
+	}
+	if bytes.Count(buf, []byte("FLV\x01")) != 1 {
+		t.Fatalf("expected exactly one FLV header, got %d", bytes.Count(buf, []byte("FLV\x01")))
+	}
+	tags := parseFLV(t, buf)
+	seqHeaders, video, audio := 0, 0, 0
+	var lastTS int64
+	for _, tag := range tags {
+		if tag.ts < lastTS {
+			t.Fatalf("tag timestamp went backwards: %d after %d", tag.ts, lastTS)
+		}
+		lastTS = tag.ts
+		if tag.typ == flvTagVideo && len(tag.data) >= 2 && tag.data[0] == 0x17 && tag.data[1] == 0x00 {
+			seqHeaders++
+		}
+		if tag.typ == flvTagVideo {
+			video++
+		}
+		if tag.typ == flvTagAudio {
+			audio++
+		}
+	}
+	if seqHeaders < 2 {
+		t.Fatalf("sequence headers = %d, want at least one per reconnected session", seqHeaders)
+	}
+	if video < 10 || audio < 10 {
+		t.Fatalf("tags after reconnect: video=%d audio=%d", video, audio)
+	}
+	<-done
+}
+
 // TestOpenRTMPPullsH264AAC checks the RTMP path end to end with AAC sound. A
 // gortmplib server plays the part of the publisher.
 func TestOpenRTMPPullsH264AAC(t *testing.T) {
@@ -758,6 +920,7 @@ func runRTMPTest(t *testing.T, audio gcodecs.Codec, writeAudio func(*gortmplib.W
 // flvTag is one parsed FLV tag payload.
 type flvTag struct {
 	typ  byte
+	ts   int64
 	data []byte
 }
 
@@ -775,7 +938,8 @@ func parseFLV(t *testing.T, b []byte) []flvTag {
 		if off+11+size > len(b) {
 			break
 		}
-		tags = append(tags, flvTag{typ: b[off], data: b[off+11 : off+11+size]})
+		ts := int64(b[off+4])<<24 | int64(b[off+5])<<16 | int64(b[off+6])<<8 | int64(b[off+7])
+		tags = append(tags, flvTag{typ: b[off], ts: ts, data: b[off+11 : off+11+size]})
 		off += 11 + size + 4
 	}
 	return tags

@@ -173,6 +173,7 @@ func (a *App) openPlayerCell(i int) {
 	a.ensurePlayWatch()
 	a.cellLog(i, eventInfo, T("msg.connectingPrefix")+raw)
 	timeout := a.cfg.Player.Timeout.D()
+	rtspTransport := a.cfg.Player.RTSPTransport
 	wantAudio := a.playerPage.audioOn && cell.audio
 	start := cell.resume
 	// Everything the goroutine below touches is snapshotted here, on the main
@@ -255,7 +256,10 @@ func (a *App) openPlayerCell(i int) {
 				s, err = player.Open(ctx, path, opts...)
 			}
 		} else {
-			ps, err = pull.Open(ctx, raw, pull.WithTimeout(timeout))
+			ps, err = pull.Open(ctx, raw,
+				pull.WithTimeout(timeout),
+				pull.WithRTSPTransport(rtspTransport),
+			)
 			if err == nil {
 				s, err = player.OpenSource(ctx, ps, ps.Format(), opts...)
 			}

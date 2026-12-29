@@ -25,6 +25,9 @@ player:
     reconnect: true
     reconnect_min: 1s
     reconnect_max: 30s
+    # RTSP 默认拉流传输方式：tcp（交错在控制连接上，默认）或 udp。
+    # 单个地址上的 ?transport=udp / ?transport=tcp 优先级更高；rtsps:// 强制 tcp。
+    rtsp_transport: tcp
 ui:
     # 默认外观：cinema 深色，cinema-light 浅色，system 跟随系统；更多命名主题可在界面“外观 → 更多主题”选择。
     theme: cinema

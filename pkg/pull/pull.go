@@ -148,6 +148,10 @@ func Supported(p Protocol) bool {
 type Options struct {
 	// Timeout bounds connecting, each playlist fetch and each segment read.
 	Timeout time.Duration
+	// RTSPTransport is the default RTP transport for RTSP(S) addresses: "tcp"
+	// (interleaved) or "udp". An explicit "?transport=" on the address wins,
+	// and rtsps:// always uses TCP. Empty means TCP.
+	RTSPTransport string
 }
 
 // Option customizes a pull.
@@ -156,6 +160,20 @@ type Option func(*Options)
 // WithTimeout bounds the pull's network operations.
 func WithTimeout(d time.Duration) Option {
 	return func(o *Options) { o.Timeout = d }
+}
+
+// WithRTSPTransport sets the default RTP transport for RTSP(S) streams. Only
+// "tcp" and "udp" are recognized; an empty or unknown value leaves the TCP
+// default intact. A per-address "?transport=" parameter still takes precedence.
+func WithRTSPTransport(v string) Option {
+	return func(o *Options) {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "udp":
+			o.RTSPTransport = "udp"
+		default:
+			o.RTSPTransport = "tcp"
+		}
+	}
 }
 
 // Stream is an open pull. It is the io.ReadCloser player.OpenSource consumes and

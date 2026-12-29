@@ -170,7 +170,7 @@ func (s *Stream) openSource() error {
 	err = s.fc.OpenInput("", in, dict)
 	s.deadline.Store(0)
 	if err != nil {
-		return fmt.Errorf("player: open %s stream failed: %w", s.format, err)
+		return fmt.Errorf("player: open %s stream failed: %w", s.format, s.wrapSourceErr(err))
 	}
 	return s.probe()
 }
@@ -196,6 +196,7 @@ func (s *Stream) readSource(b []byte) (int, error) {
 	if s.readErr != nil {
 		err := s.readErr
 		s.readErr = nil
+		s.sourceErr = err
 		return 0, err
 	}
 	n, err := s.input.Read(b)
@@ -208,7 +209,17 @@ func (s *Stream) readSource(b []byte) (int, error) {
 	if err == nil {
 		return 0, io.EOF
 	}
+	s.sourceErr = err
 	return 0, err
+}
+
+// wrapSourceErr restores the puller's error text that go-astiav's AVIO callback
+// replaced with AVERROR_UNKNOWN ("Unknown error occurred").
+func (s *Stream) wrapSourceErr(err error) error {
+	if err != nil && errors.Is(err, astiav.ErrUnknown) && s.sourceErr != nil {
+		return fmt.Errorf("%w: %w", err, s.sourceErr)
+	}
+	return err
 }
 
 // probe reads the stream parameters, sets up the video decoder and decodes the
@@ -222,7 +233,7 @@ func (s *Stream) probe() error {
 	err := s.fc.FindStreamInfo(nil)
 	s.deadline.Store(0)
 	if err != nil {
-		return fmt.Errorf("player: find stream info failed: %w", err)
+		return fmt.Errorf("player: find stream info failed: %w", s.wrapSourceErr(err))
 	}
 
 	stream, codec, verr := s.fc.FindBestStream(astiav.MediaTypeVideo, -1, -1)
@@ -616,7 +627,7 @@ func (s *Stream) readPacket() error {
 			s.eof = true
 			return nil
 		}
-		return fmt.Errorf("player: read frame failed: %w", rerr)
+		return fmt.Errorf("player: read frame failed: %w", s.wrapSourceErr(rerr))
 	}
 	// A recorder attached from the main thread flagged a parameter re-report.
 	// Reading the codec parameters here, on the decode loop, is the only safe

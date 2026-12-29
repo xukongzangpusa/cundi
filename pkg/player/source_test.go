@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/asticode/go-astiav"
 )
 
 // pipeFixture streams the committed clip through an io.Pipe, the way a puller
@@ -218,6 +220,21 @@ func TestOpenSurvivesResolutionAndAudioRateChange(t *testing.T) {
 	}
 	if n, _ := sink.snapshot(); n <= pcmAtSwitch {
 		t.Fatalf("audio stopped at the track change: %d bytes before, %d after", pcmAtSwitch, n)
+	}
+}
+
+// TestWrapSourceErrRestoresPullReason: AVIO maps any non-EOF Go error to
+// AVERROR_UNKNOWN and drops its text. The player keeps the puller's error so
+// the log names the reason instead of only "Unknown error occurred".
+func TestWrapSourceErrRestoresPullReason(t *testing.T) {
+	cause := errors.New("pull: RTSP connection ended: EOF")
+	s := &Stream{sourceErr: cause}
+	got := s.wrapSourceErr(astiav.ErrUnknown)
+	if !errors.Is(got, astiav.ErrUnknown) || !errors.Is(got, cause) {
+		t.Fatalf("wrapSourceErr = %v, want both AVERROR_UNKNOWN and %v", got, cause)
+	}
+	if s.wrapSourceErr(astiav.ErrEof) != astiav.ErrEof {
+		t.Fatal("wrapSourceErr should leave EOF alone")
 	}
 }
 

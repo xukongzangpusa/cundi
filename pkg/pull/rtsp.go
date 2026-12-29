@@ -6,13 +6,13 @@ package pull
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bluenviron/gortsplib/v5"
 	"github.com/bluenviron/gortsplib/v5/pkg/base"
@@ -54,10 +54,16 @@ func watchClose(ctx context.Context, closeFn func()) (done func()) {
 }
 
 // rtspTarget strips the transport preference out of the address and answers the
-// URL plus the RTP protocol it asks for. "?transport=udp" asks for UDP; anything
-// else, and every rtsps address, uses TCP. The parameter is removed so it never
-// reaches the server as part of the request.
-func rtspTarget(rawURL string) (string, gortsplib.Protocol, error) {
+// URL plus the RTP protocol it asks for. The order of precedence is:
+//
+//  1. rtsps:// always uses TCP, because TLS cannot carry plain UDP RTP;
+//  2. an explicit "?transport=tcp" / "?transport=udp" on the address wins for
+//     that one stream;
+//  3. otherwise defaultTransport ("udp" or anything else meaning TCP) applies,
+//     which comes from player.rtsp_transport and defaults to TCP.
+//
+// The parameter is removed so it never reaches the server as part of the request.
+func rtspTarget(rawURL, defaultTransport string) (string, gortsplib.Protocol, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
 		return "", 0, fmt.Errorf("pull: invalid RTSP address: %w", err)
@@ -66,10 +72,13 @@ func rtspTarget(rawURL string) (string, gortsplib.Protocol, error) {
 	if scheme != "rtsp" && scheme != "rtsps" {
 		return "", 0, fmt.Errorf("pull: not an RTSP address: %s", rawURL)
 	}
-	proto := gortsplib.ProtocolTCP
 	q := u.Query()
-	if strings.EqualFold(q.Get("transport"), "udp") && scheme == "rtsp" {
-		// TLS cannot carry plain RTP over UDP.
+	want := strings.ToLower(strings.TrimSpace(q.Get("transport")))
+	if want == "" {
+		want = strings.ToLower(strings.TrimSpace(defaultTransport))
+	}
+	proto := gortsplib.ProtocolTCP
+	if want == "udp" && scheme == "rtsp" {
 		proto = gortsplib.ProtocolUDP
 	}
 	if q.Has("transport") {
@@ -79,11 +88,26 @@ func rtspTarget(rawURL string) (string, gortsplib.Protocol, error) {
 	return u.String(), proto, nil
 }
 
+// rtspReconnectStart and rtspReconnectMax bound the delay between transparent
+// RTSP sessions. Some NVR relays (Puwell/EasyNVR among them) close every RTSP
+// connection after only a few seconds; reopening immediately on the same FLV
+// pipe keeps the picture and sound going instead of surfacing a drop to the wall.
+const (
+	rtspReconnectStart  = 150 * time.Millisecond
+	rtspReconnectMax    = 2 * time.Second
+	rtspReconnectStable = 3 * time.Second
+)
+
 // openRTSP pulls a camera with the Go RTSP stack mediamtx uses, depacketizes its
 // RTP and repackages it as FLV for FFmpeg. H264/H265 video plus AAC, MP3 or G711
 // sound can enter FLV; anything else is left out and the rest still plays.
+//
+// The first session's handshake finishes before Open returns, so a bad address
+// fails here. Later sessions reconnect on the same pipe without returning an
+// error to the player: from FFmpeg's point of view the FLV byte stream is
+// continuous, with a new sequence header and keyframe at each new session.
 func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
-	raw, proto, err := rtspTarget(rawURL)
+	raw, proto, err := rtspTarget(rawURL, o.RTSPTransport)
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +115,100 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pull: invalid RTSP address: %w", err)
 	}
+
+	pr, pw := io.Pipe()
+	// The opening ctx is cancelled by the caller once player.OpenSource returns;
+	// the stream itself lives on its own context, released by st.Close.
+	runCtx, runCancel := context.WithCancel(context.Background())
+	st := newStream(ProtoRTSP, "flv", pr)
+	st.addCloser(runCancel)
+	stopOpenWatch := watchClose(ctx, runCancel)
+	ready := make(chan error, 1)
+	go func() {
+		defer crash.Recover("pull.rtsp.sessions")
+		defer stopOpenWatch()
+		runRTSPSessions(runCtx, u, proto, o, pw, ready)
+	}()
+	select {
+	case err := <-ready:
+		if err != nil {
+			runCancel()
+			_ = pr.Close()
+			return nil, err
+		}
+		stopOpenWatch()
+		return st, nil
+	case <-ctx.Done():
+		runCancel()
+		_ = pr.Close()
+		return nil, ctx.Err()
+	}
+}
+
+// runRTSPSessions keeps one RTSP session alive, quietly replacing it whenever
+// the server drops the connection. The pipe and the FLV muxer outlive each
+// session, so the decoder never has to be rebuilt and the wall never sees a
+// transient disconnect.
+func runRTSPSessions(ctx context.Context, u *base.URL, proto gortsplib.Protocol, o Options, pw *io.PipeWriter, ready chan<- error) {
+	var (
+		mux      *flvMuxer
+		first    = true
+		delay    = rtspReconnectStart
+		attempts = 0
+	)
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		started := time.Now()
+		var onPlay func()
+		if first {
+			onPlay = func() { ready <- nil }
+		}
+		established, activeMux, err := runOneRTSPSession(ctx, u, proto, o, pw, mux, onPlay)
+		if first {
+			first = false
+			if !established {
+				ready <- err
+				_ = pw.CloseWithError(err)
+				return
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if activeMux != nil {
+			mux = activeMux
+		}
+		// A session that held up for a while earns a fresh, short delay; a
+		// server that refuses or drops immediately backs off to avoid a hot loop.
+		if time.Since(started) >= rtspReconnectStable {
+			attempts = 0
+			delay = rtspReconnectStart
+		} else {
+			attempts++
+			delay = rtspReconnectStart << min(attempts, 4)
+			if delay > rtspReconnectMax {
+				delay = rtspReconnectMax
+			}
+		}
+		t := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// runOneRTSPSession performs DESCRIBE/SETUP/PLAY for one connection, streams
+// until it ends, and returns whether PLAY succeeded so the caller can decide
+// between reporting an initial failure and reconnecting transparently. The
+// muxer bound to the pipe is passed back so the next session can reuse it.
+func runOneRTSPSession(ctx context.Context, u *base.URL, proto gortsplib.Protocol, o Options, pw *io.PipeWriter, mux *flvMuxer, onPlay func()) (bool, *flvMuxer, error) {
+	sessCtx, sessCancel := context.WithCancel(ctx)
+	defer sessCancel()
 
 	dialer := &net.Dialer{Timeout: o.Timeout}
 	c := &gortsplib.Client{
@@ -103,19 +221,19 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		// into the dial here: it interrupts a dial that never answers without
 		// touching the client while Start is still writing its fields.
 		DialContext: func(_ context.Context, network, addr string) (net.Conn, error) {
-			return dialer.DialContext(ctx, network, addr)
+			return dialer.DialContext(sessCtx, network, addr)
 		},
 		OnResponse: normalizeRTSPResponse,
 	}
 	if err := c.Start(); err != nil {
 		c.Close()
-		return nil, fmt.Errorf("pull: connect RTSP failed: %w", err)
+		return false, nil, fmt.Errorf("pull: connect RTSP failed: %w", err)
 	}
-	watcher := watchClose(ctx, c.Close)
-	fail := func(err error) (*Stream, error) {
+	watcher := watchClose(sessCtx, c.Close)
+	fail := func(err error) (bool, *flvMuxer, error) {
 		watcher()
 		c.Close()
-		return nil, err
+		return false, nil, err
 	}
 
 	desc, _, err := c.Describe(u)
@@ -182,11 +300,10 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		}
 	}
 
-	pr, pw := io.Pipe()
-	closeAll := func(err error) (*Stream, error) {
-		_ = pw.CloseWithError(err)
-		_ = pr.CloseWithError(err)
-		return fail(err)
+	closeAll := func(err error) (bool, *flvMuxer, error) {
+		watcher()
+		c.Close()
+		return false, nil, err
 	}
 
 	var videoParams *flvVideoParams
@@ -218,7 +335,15 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 			audioParams.Channels = g711Format.ChannelCount
 		}
 	}
-	mux := newFLVMuxer(pw, videoParams, audioParams)
+	// The first session creates the muxer; later sessions reuse the one bound to
+	// the pipe, with fresh sequence headers and monotonic timestamps.
+	var activeMux *flvMuxer
+	if mux == nil {
+		activeMux = newFLVMuxer(pw, videoParams, audioParams)
+	} else {
+		mux.resetForReconnect(videoParams, audioParams)
+		activeMux = mux
+	}
 
 	// Setup only the formats the muxer can carry; anything else is left alone so
 	// the server never sends a stream nobody reads.
@@ -242,7 +367,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 				if derr != nil {
 					return
 				}
-				_ = mux.writeH264(au, pts, 0, false)
+				_ = activeMux.writeH264(au, pts, 0, false)
 			})
 		} else {
 			c.OnPacketRTP(&medi, forma, func(pkt *rtp.Packet) {
@@ -254,7 +379,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 				if derr != nil {
 					return
 				}
-				_ = mux.writeH265(au, pts, 0, false)
+				_ = activeMux.writeH265(au, pts, 0, false)
 			})
 		}
 	}
@@ -284,7 +409,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 				if derr != nil || len(aus) == 0 {
 					return
 				}
-				_ = mux.writeAAC(aus, rescale(pts, 90000, int64(aacFormat.ClockRate())))
+				_ = activeMux.writeAAC(aus, rescale(pts, 90000, int64(aacFormat.ClockRate())))
 			})
 		case flvAudioMP3:
 			c.OnPacketRTP(&medi, forma, func(pkt *rtp.Packet) {
@@ -296,7 +421,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 				if derr != nil || len(frames) == 0 {
 					return
 				}
-				_ = mux.writeMP3(frames, rescale(pts, 90000, int64(mp3Format.ClockRate())))
+				_ = activeMux.writeMP3(frames, rescale(pts, 90000, int64(mp3Format.ClockRate())))
 			})
 		default:
 			c.OnPacketRTP(&medi, forma, func(pkt *rtp.Packet) {
@@ -308,7 +433,7 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 				if derr != nil || len(samples) == 0 {
 					return
 				}
-				_ = mux.writeG711(samples, rescale(pts, 90000, int64(g711Format.ClockRate())))
+				_ = activeMux.writeG711(samples, rescale(pts, 90000, int64(g711Format.ClockRate())))
 			})
 		}
 	}
@@ -317,17 +442,17 @@ func openRTSP(ctx context.Context, rawURL string, o Options) (*Stream, error) {
 		return closeAll(fmt.Errorf("pull: RTSP PLAY failed: %w", err))
 	}
 	watcher()
+	if onPlay != nil {
+		onPlay()
+	}
 
-	st := newStream(ProtoRTSP, "flv", pr)
-	st.addCloser(c.Close)
-	go func() {
-		defer crash.Recover("pull.rtsp.wait")
-		// Wait returns when the session ends, either because Close ran or the
-		// camera dropped; closing the writer is what wakes FFmpeg's read.
-		_ = c.Wait()
-		_ = pw.CloseWithError(errors.New("pull: RTSP connection ended"))
-	}()
-	return st, nil
+	// Wait returns when the session ends, either because Close ran or the
+	// camera dropped. The caller decides whether to reconnect or stop.
+	werr := c.Wait()
+	if werr == nil {
+		werr = io.EOF
+	}
+	return true, activeMux, fmt.Errorf("pull: RTSP connection ended: %w", werr)
 }
 
 // rescale converts a timestamp between clock rates without overflowing.

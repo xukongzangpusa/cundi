@@ -82,6 +82,45 @@ type flvMuxer struct {
 	aacConfig []byte
 	channels  int
 	sampleHz  int
+
+	// lastTS is the highest tag timestamp written so far. A live RTSP session
+	// that reconnects starts its RTP clock over, so the muxer shifts following
+	// tags forward instead of handing FFmpeg a backwards timestamp.
+	lastTS int64
+}
+
+// resetForReconnect prepares the muxer for a fresh RTSP session on the same
+// pipe: fresh sequence headers and a fresh keyframe let FFmpeg's decoder pick
+// up the new bitstream without closing the player or losing its stream info.
+// The FLV signature is written only once, and timestamps stay monotonic.
+func (m *flvMuxer) resetForReconnect(video *flvVideoParams, audio *flvAudioParams) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if video != nil {
+		if len(video.SPS) >= 4 {
+			m.sps = video.SPS
+		}
+		if len(video.PPS) > 0 {
+			m.pps = video.PPS
+		}
+		if len(video.VPS) > 0 {
+			m.vps = video.VPS
+		}
+	}
+	if audio != nil {
+		if len(audio.Config) > 0 {
+			m.aacConfig = audio.Config
+		}
+		if audio.SampleHz > 0 {
+			m.sampleHz = audio.SampleHz
+		}
+		if audio.Channels > 0 {
+			m.channels = audio.Channels
+		}
+	}
+	m.vseqSent = false
+	m.aseqSent = false
+	m.randomRef = false
 }
 
 // newFLVMuxer builds the writer for the tracks a pull found. At least one of the
@@ -149,7 +188,7 @@ func (m *flvMuxer) writeH264(au [][]byte, pts, dts int64, hasDTS bool) error {
 		// Omitting the composition time shifts the decoder config by three bytes
 		// and FFmpeg then fails to parse the stream.
 		seq := append([]byte{0x17, 0x00, 0x00, 0x00, 0x00}, avcDecoderConfig(m.sps, m.pps)...)
-		if err := m.writeTag(flvTagVideo, 0, seq); err != nil {
+		if err := m.writeTag(flvTagVideo, m.lastTS, seq); err != nil {
 			return err
 		}
 		m.vseqSent = true
@@ -221,7 +260,7 @@ func (m *flvMuxer) writeH265(au [][]byte, pts, dts int64, hasDTS bool) error {
 			return err
 		}
 		seq := append([]byte{0x90, 'h', 'v', 'c', '1'}, hvcc...)
-		if err := m.writeTag(flvTagVideo, 0, seq); err != nil {
+		if err := m.writeTag(flvTagVideo, m.lastTS, seq); err != nil {
 			return err
 		}
 		m.vseqSent = true
@@ -260,7 +299,7 @@ func (m *flvMuxer) writeAAC(aus [][]byte, pts int64) error {
 			return nil
 		}
 		seq := append([]byte{0xAF, 0x00}, m.aacConfig...)
-		if err := m.writeTag(flvTagAudio, 0, seq); err != nil {
+		if err := m.writeTag(flvTagAudio, m.lastTS, seq); err != nil {
 			return err
 		}
 		m.aseqSent = true
@@ -343,6 +382,12 @@ func (m *flvMuxer) writeTag(tagType byte, ts int64, data []byte) error {
 	if ts < 0 {
 		ts = 0
 	}
+	// A reconnecting source restarts its RTP clock while the FLV pipe stays
+	// open; never hand FFmpeg a timestamp earlier than a tag already written.
+	if ts < m.lastTS {
+		ts = m.lastTS
+	}
+	m.lastTS = ts
 	var hdr [11]byte
 	hdr[0] = tagType
 	hdr[1] = byte(len(data) >> 16)

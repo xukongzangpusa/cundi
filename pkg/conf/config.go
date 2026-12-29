@@ -53,6 +53,11 @@ type PlayerConfig struct {
 	Reconnect    bool     `yaml:"reconnect"`
 	ReconnectMin Duration `yaml:"reconnect_min"`
 	ReconnectMax Duration `yaml:"reconnect_max"`
+	// RTSPTransport selects the RTP transport for RTSP(S) streams: "tcp"
+	// (interleaved on the control connection, default) or "udp". An explicit
+	// "?transport=udp" / "?transport=tcp" on an address still wins for that
+	// stream. rtsps:// is always TCP because TLS cannot carry plain UDP RTP.
+	RTSPTransport string `yaml:"rtsp_transport"`
 }
 
 // PlayerUI is the first-run appearance and layout the player starts from. Once
@@ -154,6 +159,7 @@ func DefaultPlayer() PlayerFile {
 			Reconnect:      true,
 			ReconnectMin:   Duration(time.Second),
 			ReconnectMax:   Duration(30 * time.Second),
+			RTSPTransport:  "tcp",
 		},
 		UI: PlayerUI{
 			Theme:          "cinema",
@@ -266,6 +272,9 @@ func NormalizePlayer(p PlayerFile) PlayerFile {
 	if p.Player.ReconnectMax == 0 {
 		p.Player.ReconnectMax = d.Player.ReconnectMax
 	}
+	if p.Player.RTSPTransport == "" {
+		p.Player.RTSPTransport = d.Player.RTSPTransport
+	}
 	if p.UI.Theme == "" {
 		p.UI.Theme = d.UI.Theme
 	}
@@ -281,6 +290,7 @@ func NormalizePlayer(p PlayerFile) PlayerFile {
 	if p.Database.Driver == "" {
 		p.Database.Driver = d.Database.Driver
 	}
+	p.Player.RTSPTransport = strings.ToLower(strings.TrimSpace(p.Player.RTSPTransport))
 	p.UI.Theme = strings.ToLower(strings.TrimSpace(p.UI.Theme))
 	// The retired light/dark pair and 黑色 keep the look they named.
 	switch p.UI.Theme {
@@ -325,6 +335,11 @@ func (p PlayerFile) Validate() error {
 	}
 	if p.Player.ReconnectMax.D() > maxReconnectDelay {
 		return fmt.Errorf("player.reconnect_max %s: want at most %s", p.Player.ReconnectMax.D(), maxReconnectDelay)
+	}
+	switch p.Player.RTSPTransport {
+	case "tcp", "udp":
+	default:
+		return fmt.Errorf("player.rtsp_transport %q: want tcp or udp", p.Player.RTSPTransport)
 	}
 	if _, ok := supportedPlayerThemes[p.UI.Theme]; !ok {
 		return fmt.Errorf("ui.theme %q: unknown built-in theme", p.UI.Theme)
