@@ -36,6 +36,7 @@ const (
 	KindPCAPNG    Kind = "pcapng"
 	KindRTPDump   Kind = "rtpdump"
 	KindSugarDump Kind = "sugardump"
+	KindPS        Kind = "ps"
 )
 
 // Level is how a problem affects playback.
@@ -181,7 +182,7 @@ var psPackStart = []byte{0x00, 0x00, 0x01, 0xBA}
 // picker and the wall both need it without touching the disk.
 func IsCaptureFile(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".pcap", ".cap", ".pcapng", ".rtp":
+	case ".pcap", ".cap", ".pcapng", ".rtp", ".ps":
 		return true
 	}
 	return false
@@ -217,6 +218,8 @@ func KindOf(path string) Kind {
 		return KindPCAPNG
 	case ".rtp":
 		return KindRTPDump
+	case ".ps":
+		return KindPS
 	}
 	return KindUnknown
 }
@@ -235,6 +238,8 @@ func sniff(data []byte) (Kind, error) {
 		return KindRTPDump, nil
 	case isSugarDump(data):
 		return KindSugarDump, nil
+	case len(data) >= 4 && bytes.Equal(data[:4], psPackStart):
+		return KindPS, nil
 	}
 	return KindUnknown, ErrNotCapture
 }
@@ -262,6 +267,9 @@ type Stream struct {
 	// when it begins at the recording's first pack header, and the key frame's
 	// own time after OpenFrom moved the start.
 	start time.Duration
+	// paramSets caches the VPS/SPS/PPS NAL units extracted at open time, so
+	// a seek to a key frame can prepend them without rewinding far back.
+	paramSets []byte
 
 	mu     sync.Mutex
 	frames []frame
@@ -368,6 +376,8 @@ func open(path string) (*Stream, *Info, error) {
 		records, err = parseRTPDump(data, info)
 	case KindSugarDump:
 		records, err = parseSugarDump(data, info)
+	case KindPS:
+		return openPS(data, info)
 	}
 	if err != nil {
 		return nil, info, err
@@ -404,11 +414,46 @@ func open(path string) (*Stream, *Info, error) {
 	}
 
 	return &Stream{
-		format:  format,
-		useWall: format == "hevc" || format == "h264",
-		info:    info,
+		format:    format,
+		useWall:   format == "hevc" || format == "h264",
+		info:      info,
+		paramSets: extractParamSets(out),
 		frames:  out,
 	}, info, nil
+}
+
+// openPS reads a raw MPEG-PS file (not a capture of RTP packets): the bytes
+// are the PS stream itself. parsePSData splits it into PES frames with
+// timestamps, fixBrokenFirstGOP drops a broken first GOP if present, and the
+// stream yields the fixed frames so seeking works per-frame.
+func openPS(data []byte, info *Info) (*Stream, *Info, error) {
+	frames := parsePSData(data)
+	if len(frames) == 0 {
+		frames = []playFrame{{payload: data, skip: 0}}
+	}
+	frames, trimmed := fixBrokenFirstGOP(frames)
+	info.TrimBytes += trimmed
+	video, audio, hasPSM, hasVideo, hasAudio := inspectPS(frames)
+	info.VideoCodec, info.AudioCodec = video, audio
+	if hasAudio && audio == "" {
+		code := CodeAudioUnknown
+		if !hasPSM {
+			code = CodePSMMissing
+		}
+		info.Problems = append(info.Problems, Problem{Level: LevelWarn, Code: code})
+	}
+	if !hasVideo {
+		info.Problems = append(info.Problems, Problem{Level: LevelWarn, Code: CodeNoVideo})
+	}
+	info.Playable = true
+	info.RTPPackets = len(frames)
+	info.Duration = durationFrom(frames)
+	correlateSDP(info, &info.Problems)
+	out := make([]frame, 0, len(frames))
+	for _, f := range frames {
+		out = append(out, frame{ts: f.ts, payload: f.payload, skip: f.skip})
+	}
+	return &Stream{format: "mpeg", info: info, paramSets: extractParamSets(out), frames: out}, info, nil
 }
 
 // humanSize renders a byte count the way the event lines read it.

@@ -273,6 +273,43 @@ func buildStream(frames []rtpPacket, info *Info, probs *[]Problem) ([]playFrame,
 		})
 	}
 
+	// When several SSRCs carry PS, analyse each one's content and pick the
+	// best: prefer a stream with video; if none has video, take one with
+	// audio. Concatenating two independent PS streams confuses the demuxer.
+	// When several SSRCs carry PS, analyse each one's content and pick the
+	// best: prefer a stream with video; if none has video, take one with
+	// audio; if none has audio either, take the first. Concatenating two
+	// independent PS streams confuses the demuxer.
+	type groupInfo struct {
+		gi       int
+		hasVideo bool
+		hasAudio bool
+	}
+	var candidates []groupInfo
+	for _, gi := range playGroups {
+		pf, _ := trimGroup(groups[gi].frames)
+		_, _, _, hasVideo, hasAudio := inspectPS(pf)
+		candidates = append(candidates, groupInfo{gi: gi, hasVideo: hasVideo, hasAudio: hasAudio})
+	}
+	best := playGroups[0]
+	anyVideo := false
+	for _, c := range candidates {
+		if c.hasVideo {
+			best = c.gi
+			anyVideo = true
+			break
+		}
+	}
+	if !anyVideo {
+		for _, c := range candidates {
+			if c.hasAudio {
+				best = c.gi
+				break
+			}
+		}
+	}
+	playGroups = []int{best}
+
 	gaps := 0
 	for _, gi := range playGroups {
 		gaps += countSeqGaps(groups[gi].frames)
@@ -314,6 +351,11 @@ func buildStream(frames []rtpPacket, info *Info, probs *[]Problem) ([]playFrame,
 	// surfaces beside the summary above.
 	info.Analysis = analyzeStream(primaryRaw, primaryPF, video, audio)
 	info.Analysis.findings(probs)
+	// A broken first GOP (slices before VPS/SPS/PPS) makes FFmpeg's decoder
+	// fail with "PPS id out of range". fixBrokenFirstGOP drops the broken
+	// GOP and starts at the first complete one so the decoder can initialise.
+	out, trimmed := fixBrokenFirstGOP(out)
+	info.TrimBytes += trimmed
 	return out, "mpeg", true
 }
 

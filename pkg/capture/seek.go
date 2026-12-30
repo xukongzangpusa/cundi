@@ -11,7 +11,8 @@ import (
 )
 
 // seekRewindFrames bounds how far back the start may be pulled to reach a pack
-// header or the parameter sets that precede a key frame.
+// header. Parameter sets (VPS/SPS/PPS) are cached at open time and prepended
+// to the key frame at seek, so no long rewind is needed.
 const seekRewindFrames = 32
 
 // startCode is the 3-byte start prefix of every PS and NAL header.
@@ -147,6 +148,19 @@ func (s *Stream) seekTo(at time.Duration) {
 
 	start := key
 	if s.format == "mpeg" {
+		// Prepend cached parameter sets (VPS/SPS/PPS) to the key frame so
+		// the decoder can initialise without rewinding to the GOP head.
+		if len(s.paramSets) > 0 {
+			kfPayload := payloadOf(frames[key])
+			if kfPayload != nil {
+				combined := make([]byte, 0, len(s.paramSets)+len(kfPayload))
+				combined = append(combined, s.paramSets...)
+				combined = append(combined, kfPayload...)
+				frames[key].payload = combined
+				frames[key].skip = 0
+			}
+		}
+		// Still rewind to the pack header for a clean PS boundary.
 		for i, steps := key, 0; i >= 0 && steps < seekRewindFrames; i, steps = i-1, steps+1 {
 			if bytes.HasPrefix(payloadOf(frames[i]), psPackStart) {
 				start = i
